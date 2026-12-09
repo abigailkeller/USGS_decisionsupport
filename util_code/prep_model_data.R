@@ -3,6 +3,14 @@ library(tidyverse)
 source("util_code/constants.R")
 
 # command-line args: <catch_csv> <effort_csv> <output_dir> <catch_date_format> <effort_date_format>
+#
+# Catch CSV columns: date, trap type, trap ID, crab size (carapace width,
+# mm). A missing size means the crab was counted but not measured.
+# Effort CSV columns: date, trap type, trap ID, and optionally a fourth
+# column saying whether that trap's crabs were measured (yes/no, true/false
+# or 1/0). Measurement is per trap: every crab in a trap was measured, or
+# none was. Without the column, a trap counts as measured unless any of its
+# crabs is missing a size.
 # date formats use R's strptime/as.Date tokens (e.g. "%m/%d/%Y", "%Y-%m-%d")
 # falls back to the bundled sample data when run with no args (unchanged
 # standalone behavior)
@@ -41,7 +49,19 @@ catch <- catch[!is.na(catch$Date), ]
 
 # get relevant columns and rename
 colnames(catch) <- c("date", "trap_type", "trap_id", "crab_size")
+# optional 4th effort column: were this trap's crabs measured?
+parse_measured <- function(v) {
+  v <- tolower(trimws(as.character(v)))
+  out <- rep(NA, length(v))
+  out[v %in% c("yes", "y", "true", "t", "1")] <- TRUE
+  out[v %in% c("no", "n", "false", "f", "0")] <- FALSE
+  out
+}
+effort_measured <- if (ncol(effort) >= 4) parse_measured(effort[[4]]) else rep(NA, nrow(effort))
+effort <- effort[, 1:3]
 colnames(effort) <- c("date", "trap_type", "trap_id")
+# not stated: decided below from whether its crabs have sizes
+effort$measured_stated <- effort_measured
 
 # convert to lower and remove spaces
 catch <- catch %>% 
@@ -116,26 +136,51 @@ for (i in 1:nrow(effort_unique)) {
   effort2 <- rbind(effort2, subset)
 }
 
-# convert catch size to numeric
-catch$crab_size <- as.numeric(catch$crab_size)
+# convert catch size to numeric; a missing size (NA) means the crab was
+# counted but not measured
+catch$crab_size <- suppressWarnings(as.numeric(catch$crab_size))
 
-# add size ID to catch data
+# add size ID to catch data (unmeasured crabs are in no size class)
 for (i in 1:(length(b) - 1)){
-  catch[[size_colnames[i]]] <- ifelse(catch$crab_size >= b[i] & 
+  catch[[size_colnames[i]]] <- ifelse(!is.na(catch$crab_size) &
+                                        catch$crab_size >= b[i] &
                                         catch$crab_size < b[i + 1], 1, 0)
 }
+catch$n_nosize <- as.integer(is.na(catch$crab_size))
 
 # add trap ID to catch data
 catch_total <- catch %>%
   unite("ID", c("trap_id", "julian_day", "year"),
         sep = "_", remove = FALSE) %>%
   group_by(ID, julian_day, trap_type) %>%
-  summarise_at(size_colnames, sum)
+  summarise_at(c(size_colnames, "n_nosize"), sum)
 
-# add catch to effort data
-effort2 <- left_join(effort2, catch_total, 
-                     by = c("ID", "trap_type", "julian_day")) %>%
-  replace(is.na(.), 0)
+# add catch to effort data (traps that caught nothing get 0s)
+effort2 <- left_join(effort2, catch_total,
+                     by = c("ID", "trap_type", "julian_day"))
+count_cols <- c(size_colnames, "n_nosize")
+effort2[count_cols][is.na(effort2[count_cols])] <- 0
+
+# ---- measured or not, per trap ----
+# Measured unless the effort data say it wasn't, or any of its crabs is
+# missing a size. An unmeasured trap's crabs are all counted without size
+# (any sizes it does have are set aside), since measurement is per trap.
+n_sized <- rowSums(effort2[size_colnames])
+mixed <- effort2$n_nosize > 0 & n_sized > 0
+if (any(mixed)) {
+  message(sum(mixed), " trap(s) have some crabs with sizes and some without; ",
+          "all their crabs are counted as unmeasured.")
+}
+stated_yes <- !is.na(effort2$measured_stated) & effort2$measured_stated
+if (any(stated_yes & effort2$n_nosize > 0)) {
+  message(sum(stated_yes & effort2$n_nosize > 0), " trap(s) marked as measured ",
+          "have crabs without sizes; they are counted as unmeasured.")
+}
+effort2$measured <- ifelse(is.na(effort2$measured_stated), TRUE,
+                           effort2$measured_stated) & effort2$n_nosize == 0
+unmeasured <- !effort2$measured
+effort2$n_nosize[unmeasured] <- effort2$n_nosize[unmeasured] + n_sized[unmeasured]
+effort2[unmeasured, size_colnames] <- 0
 
 # global occasion axis: every biweek sampled in ANY year
 n_occ <- length(biweek)
@@ -199,12 +244,27 @@ for (k in seq_len(nsizes)) {
   C[cbind(idx, k)] <- effort2[[size_colnames[k]]]
 }
 
-# ---- total catch
+# ---- measured status and unmeasured catch: [pair, trap] ----
+meas_index <- matrix(1, nrow = n_pair, ncol = ntrap)
+meas_index[idx] <- as.integer(effort2$measured)
+C_nosize <- matrix(0, nrow = n_pair, ncol = ntrap)
+C_nosize[idx] <- effort2$n_nosize
+
+# ---- total catch: measured, by size (C_T); unmeasured, total (C_T_nosize)
 C_T <- array(0L, dim = c(n_occ, n_year, nsizes),
              dimnames = list(NULL, years, size_colnames))
+C_T_nosize <- matrix(0L, nrow = n_occ, ncol = n_year,
+                     dimnames = list(NULL, years))
 
 for (j in 1:n_pair) {
   C_T[occ_t[j], occ_y[j], ] <- apply(C[j, 1:totalo[j], , drop = FALSE], 3, sum)
+  C_T_nosize[occ_t[j], occ_y[j]] <- sum(C_nosize[j, 1:totalo[j]])
+}
+
+if (any(unmeasured)) {
+  message(sum(unmeasured), " of ", length(unmeasured), " traps were not measured (",
+          sum(C_T_nosize), " crabs counted without sizes; ", sum(C_T),
+          " crabs measured).")
 }
 
 # save model data
@@ -224,3 +284,7 @@ saveRDS(D, file.path(output_dir, "D.rds"))
 saveRDS(soak_days, file.path(output_dir, "soak_days.rds"))
 saveRDS(y, file.path(output_dir, "x.rds"))
 saveRDS(b, file.path(output_dir, "b.rds"))
+# traps whose crabs were counted but not measured
+saveRDS(meas_index, file.path(output_dir, "measured_index.rds"))
+saveRDS(C_nosize, file.path(output_dir, "counts_nosize.rds"))
+saveRDS(C_T_nosize, file.path(output_dir, "ncap_nosize.rds"))

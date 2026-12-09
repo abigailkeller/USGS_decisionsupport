@@ -9,23 +9,31 @@
 # size class k. The models' grouped trap-level likelihood uses these in place
 # of per-trap catches, which gives the same likelihood with far less work
 # when there are many traps per occasion.
-group_traps <- function(C, totalo, f_index, s_index, m_index, soak_days) {
+# Traps whose crabs were counted but not measured (meas_index 0) form their
+# own groups; their catches (C_nosize, any size) are summarized as
+# C_hist_nosize[j, g, c].
+group_traps <- function(C, totalo, f_index, s_index, m_index, soak_days,
+                        meas_index = NULL, C_nosize = NULL) {
   n_pair <- length(totalo)
   n_size <- dim(C)[3]
+  if (is.null(meas_index)) meas_index <- matrix(1, n_pair, dim(C)[2])
+  if (is.null(C_nosize)) C_nosize <- matrix(0, n_pair, dim(C)[2])
   keys <- lapply(seq_len(n_pair), function(j) {
     i <- seq_len(totalo[j])
-    paste(f_index[j, i], s_index[j, i], m_index[j, i], soak_days[j, i])
+    paste(f_index[j, i], s_index[j, i], m_index[j, i], soak_days[j, i],
+          meas_index[j, i])
   })
   n_grp <- vapply(keys, function(key) length(unique(key)), integer(1))
   # every occasion gets the same number of groups, padded with empty groups
   # (no traps), and at least 2 so a single group isn't dropped to a vector
   # when the model is run uncompiled
   max_grp <- max(2, n_grp)
-  max_count <- max(1, C)
+  max_count <- max(1, C, C_nosize)
 
-  grp_n <- grp_f <- grp_s <- grp_m <- grp_soak <-
+  grp_n <- grp_f <- grp_s <- grp_m <- grp_soak <- grp_meas <-
     matrix(0, n_pair, max_grp)
   C_hist <- array(0, c(n_pair, n_size, max_grp, max_count))
+  C_hist_nosize <- array(0, c(n_pair, max_grp, max_count))
   for (j in seq_len(n_pair)) {
     i <- seq_len(totalo[j])
     g <- match(keys[[j]], unique(keys[[j]]))
@@ -35,16 +43,22 @@ group_traps <- function(C, totalo, f_index, s_index, m_index, soak_days) {
     grp_s[j, g[first]] <- s_index[j, i[first]]
     grp_m[j, g[first]] <- m_index[j, i[first]]
     grp_soak[j, g[first]] <- soak_days[j, i[first]]
+    grp_meas[j, g[first]] <- meas_index[j, i[first]]
     for (k in seq_len(n_size)) {
       catch <- C[j, i, k]
       for (r in which(catch > 0)) {
         C_hist[j, k, g[r], catch[r]] <- C_hist[j, k, g[r], catch[r]] + 1
       }
     }
+    catch <- C_nosize[j, i]
+    for (r in which(catch > 0)) {
+      C_hist_nosize[j, g[r], catch[r]] <- C_hist_nosize[j, g[r], catch[r]] + 1
+    }
   }
 
   list(max_grp = max_grp, grp_n = grp_n, grp_f = grp_f, grp_s = grp_s,
-       grp_m = grp_m, grp_soak = grp_soak, C_hist = C_hist,
+       grp_m = grp_m, grp_soak = grp_soak, grp_meas = grp_meas,
+       C_hist = C_hist, C_hist_nosize = C_hist_nosize,
        max_count = max_count)
 }
 
@@ -67,12 +81,28 @@ build_model_inputs <- function(data_dir) {
   b <- readRDS(file.path(data_dir, "b.rds"))
   x <- readRDS(file.path(data_dir, "x.rds"))
 
+  # traps whose crabs were counted but not measured (written by
+  # prep_model_data.R; absent for data prepared before this existed, which
+  # had every trap measured)
+  read_optional <- function(name, default) {
+    path <- file.path(data_dir, name)
+    if (file.exists(path)) readRDS(path) else default
+  }
+  meas_index <- read_optional("measured_index.rds", matrix(1, n_pair, dim(C)[2]))
+  C_nosize <- read_optional("counts_nosize.rds", matrix(0, n_pair, dim(C)[2]))
+  C_T_nosize <- read_optional("ncap_nosize.rds", matrix(0L, n_occ, n_year))
+  # only real traps count (rows are padded to the largest occasion)
+  real_trap <- outer(seq_len(n_pair), seq_len(dim(C)[2]),
+                     function(j, i) i <= totalo[j])
+  has_unmeasured <- any(meas_index[real_trap] == 0)
+
   # data structures to introduce recruits into the model at t = 2 and t = 6
   recruit_intro1 <- recruit_intro2 <- rep(0, length(D))
   recruit_intro1[2] <- 1
   recruit_intro2[6] <- 1
 
-  grp <- group_traps(C, totalo, f_index, s_index, m_index, soak_days)
+  grp <- group_traps(C, totalo, f_index, s_index, m_index, soak_days,
+                     meas_index, C_nosize)
 
   constants <- list(
     n_year = n_year,
@@ -113,6 +143,13 @@ build_model_inputs <- function(data_dir) {
   traps_per_year <- tapply(totalo, occ_y, sum)
   p_year <- sapply(traps_per_year, function(nt) 1 - exp(-nt * haz_one(x)))
   catch_year <- apply(C_T, c(2, 3), sum)
+  # crabs counted without sizes are assumed to have the measured crabs' size
+  # mix (only for these starting values)
+  if (has_unmeasured) {
+    measured_year <- rowSums(catch_year)
+    nosize_year <- colSums(C_T_nosize)
+    catch_year <- catch_year * (measured_year + nosize_year) / pmax(measured_year, 1)
+  }
   lambda_floor <- sapply(seq_len(n_year), function(yy) {
     needed <- catch_year[yy, ] / pmax(p_year[, yy], 1e-6)
     sum(needed, na.rm = TRUE) * 3
@@ -140,6 +177,59 @@ build_model_inputs <- function(data_dir) {
     oneyear = "util_code/model_code_oneyear.R",
     multiyear = "util_code/model_code_multiyear.R",
     independent = "util_code/model_code_independentyears.R")
+
+  # Some traps' crabs counted but not measured: the multi-year model has a
+  # version that uses those catches (model_code_multiyear_subset.R); the
+  # other model types don't yet
+  if (has_unmeasured) {
+    if (!multiyear) {
+      stop("Some traps' crabs were counted without sizes. This is only ",
+           "supported so far for multiple years of data that include ",
+           "consecutive years.")
+    }
+    model_code_path <- "util_code/model_code_multiyear_subset.R"
+    grp_n_meas <- grp$grp_n * grp$grp_meas
+    constants$grp_n_meas <- grp_n_meas
+    constants$grp_n_nosize <- grp$grp_n - grp_n_meas
+
+    # occasions with any unmeasured catch, whose sizes (C_U) are estimated;
+    # C_U is 0 everywhere else (padded with an unused 0, see below)
+    u_pair <- which(C_T_nosize[cbind(occ_t, occ_y)] > 0)
+    constants$n_u <- length(u_pair)
+    constants$u_pair <- c(u_pair, 0L)
+
+    C_U <- array(0, dim(C_T))
+    for (j in u_pair) C_U[occ_t[j], occ_y[j], ] <- NA
+    data$C_U <- C_U
+    data$C_T_nosize <- C_T_nosize
+    data$C_hist_nosize <- grp$C_hist_nosize
+    if (length(u_pair) > 0) data$removal_ok <- rep(1, length(u_pair))
+
+    # starting sizes for the unmeasured catch: split each occasion's total
+    # in proportion to that occasion's measured catch (or the year's, or all
+    # years', when it has none), rounding so the parts add up exactly
+    allocate <- function(total, weights) {
+      if (sum(weights) <= 0) weights <- rep(1, length(weights))
+      raw <- total * weights / sum(weights)
+      out <- floor(raw)
+      extra <- total - sum(out)
+      if (extra > 0) {
+        top <- order(raw - out, decreasing = TRUE)[seq_len(extra)]
+        out[top] <- out[top] + 1
+      }
+      out
+    }
+    # 0 (the data value) everywhere else, so the starting values never put
+    # missing values into C_U's known zeros
+    C_U_init <- array(0, dim(C_T))
+    for (j in u_pair) {
+      t <- occ_t[j]; yy <- occ_y[j]
+      weights <- C_T[t, yy, ]
+      if (sum(weights) == 0) weights <- colSums(C_T[, yy, , drop = TRUE])
+      if (sum(weights) == 0) weights <- apply(C_T, 3, sum)
+      C_U_init[t, yy, ] <- allocate(C_T_nosize[t, yy], weights)
+    }
+  }
 
   # the multi-year model projects adults from one year into the next
   # through an overwinter growth kernel with no natural mortality applied
@@ -198,6 +288,7 @@ build_model_inputs <- function(data_dir) {
       out$z_y <- rep(0, n_year)
       out$b_o <- 1
     }
+    if (has_unmeasured) out$C_U <- C_U_init
     if (model_type == "independent") {
       # every year has its own parameters, except recruitment timing
       # (prop_1), which is shared
@@ -216,6 +307,7 @@ build_model_inputs <- function(data_dir) {
     multiyear = multiyear,
     model_type = model_type,
     model_code_path = model_code_path,
+    has_unmeasured = has_unmeasured,
     n_year = n_year,
     n_occ = n_occ,
     n_pair = n_pair,
