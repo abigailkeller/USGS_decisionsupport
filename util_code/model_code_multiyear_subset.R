@@ -9,7 +9,11 @@ library(nimble)
 #   - measured catches are modelled by size as before (C_T, C_hist)
 #   - unmeasured catches are known only as totals (C_T_nosize, C_hist_nosize);
 #     their sizes (C_U) are estimated, and they are removed from the
-#     population along with the measured catches
+#     population along with the measured catches. Each size's unmeasured
+#     catch is binomial given the crabs left after the measured catch, and
+#     the sizes are sampled with sampler_sum_preserving (end of this file),
+#     which keeps them adding up to the observed total. After building the
+#     MCMC configuration, call use_sum_preserving_samplers(conf, constants)
 # With every trap measured this gives the same likelihood as
 # model_code_multiyear.R.
 
@@ -171,12 +175,22 @@ model_code <- nimbleCode({
     # traps where crabs were counted but not measured
     ##
 
-    # expected unmeasured catch of each size
+    # expected unmeasured catch of each size (used below to spread the
+    # unmeasured total across traps)
     mu_U[j, 1:n_size] <- N[occ_t[j], occ_y[j], 1:n_size] * p_split[j, 2, 1:n_size]
 
-    # total unmeasured catch: a sum over sizes of (approximately) Poisson
-    # catches is Poisson
-    C_T_nosize[occ_t[j], occ_y[j]] ~ dpois(sum(mu_U[j, 1:n_size]))
+    # unmeasured catch of each size (C_U, estimated where it's not known to
+    # be 0): of the crabs not caught in measured traps, each is caught in an
+    # unmeasured trap with probability q / (1 - p_m). This is the exact
+    # competing-risks split, so the unmeasured catch of a size can't exceed
+    # the crabs of that size left after the measured catch. The observed
+    # total (C_T_nosize) is enforced by keeping sum(C_U) fixed (see
+    # total_ok below and the sum-preserving sampler at the end of this file)
+    for (k in 1:n_size) {
+      C_U[occ_t[j], occ_y[j], k] ~ dbinom(
+        size = round(N[occ_t[j], occ_y[j], k]) - C_T[occ_t[j], occ_y[j], k],
+        prob = p_split[j, 2, k] / (1 - p_split[j, 1, k]))
+    }
 
     # share of the unmeasured catch in each unmeasured trap, averaged over
     # the expected size mix of that catch
@@ -194,24 +208,14 @@ model_code <- nimbleCode({
       size = C_T_nosize[occ_t[j], occ_y[j]], max_count = max_count)
   }
 
-  # sizes of the unmeasured catch, on the occasions with any (u_pair). Given
-  # the total, Poisson catches by size are multinomial with probabilities
-  # proportional to their expected values. C_U is 0 on every other occasion
-  # (supplied as data).
+  # the estimated sizes of the unmeasured catch add up to the observed
+  # total, on the occasions with any unmeasured catch (u_pair). The sampler
+  # keeps this true; the constraint is a safety check
   if (n_u > 0) {
     for (u in 1:n_u) {
-      w_U[u, 1:n_size] <- (mu_U[u_pair[u], 1:n_size] + 1e-10) /
-        sum(mu_U[u_pair[u], 1:n_size] + 1e-10)
-
-      C_U[occ_t[u_pair[u]], occ_y[u_pair[u]], 1:n_size] ~ dmulti(
-        prob = w_U[u, 1:n_size],
-        size = C_T_nosize[occ_t[u_pair[u]], occ_y[u_pair[u]]])
-
-      # the crabs removed can't outnumber the crabs present
-      removal_ok[u] ~ dconstraint(
-        min(N[occ_t[u_pair[u]], occ_y[u_pair[u]], 1:n_size] -
-              C_T[occ_t[u_pair[u]], occ_y[u_pair[u]], 1:n_size] -
-              C_U[occ_t[u_pair[u]], occ_y[u_pair[u]], 1:n_size]) >= 0)
+      total_ok[u] ~ dconstraint(
+        sum(C_U[occ_t[u_pair[u]], occ_y[u_pair[u]], 1:n_size]) ==
+          C_T_nosize[occ_t[u_pair[u]], occ_y[u_pair[u]]])
     }
   }
 
@@ -714,3 +718,97 @@ assign("get_init_adult", get_init_adult, envir = .GlobalEnv)
 assign("get_init_recruits", get_init_recruits, envir = .GlobalEnv)
 assign("survival", survival, envir = .GlobalEnv)
 assign("overwinter_survival", overwinter_survival, envir = .GlobalEnv)
+
+# ---- sampler for the sizes of the unmeasured catch ----
+# C_U[t, y, 1:n_size] on an occasion with unmeasured catch must add up to
+# the observed total. nimble's default samplers would update each size on
+# its own and break that, so this sampler moves crabs between sizes instead:
+# it picks a size to move from (in proportion to its current count), a size
+# to move to (half the time a neighbouring size, otherwise any other size)
+# and a number of crabs, and accepts or rejects the move with a
+# Metropolis-Hastings step. Each iteration makes several such moves.
+# control: maxMove (most crabs moved at once; default 1/20 of the total) and
+# tries (moves per iteration; default the number of sizes).
+sampler_sum_preserving <- nimbleFunction(
+  name = "sampler_sum_preserving",
+  contains = sampler_BASE,
+  setup = function(model, mvSaved, target, control) {
+    targetAsScalar <- model$expandNodeNames(target,
+                                            returnScalarComponents = TRUE)
+    d <- length(targetAsScalar)
+    if (d < 2) stop("sampler_sum_preserving needs at least two sizes")
+    calcNodes <- model$getDependencies(target)
+    total <- sum(values(model, targetAsScalar))
+    maxMove <- extractControlElement(control, "maxMove", 0)
+    if (maxMove == 0) maxMove <- max(1, ceiling(total / 20))
+    tries <- extractControlElement(control, "tries", 0)
+    if (tries == 0) tries <- d
+  },
+  run = function() {
+    for (i in 1:tries) {
+      x <- values(model, targetAsScalar)
+      tot <- sum(x)
+      if (tot > 0) {
+        a <- rcat(1, x)
+        # destination: a neighbour of a (prob 0.5) or any other size
+        if (runif(1) < 0.5) {
+          if (a == 1) {
+            b <- 2
+          } else if (a == d) {
+            b <- d - 1
+          } else {
+            b <- a - 1 + 2 * (runif(1) < 0.5)
+          }
+        } else {
+          b <- ceiling(runif(1) * (d - 1))
+          if (b >= a) b <- b + 1
+        }
+        m <- ceiling(runif(1) * min(x[a], maxMove))
+        x_new <- x
+        x_new[a] <- x[a] - m
+        x_new[b] <- x[b] + m
+        # proposal probabilities forward (a -> b) and back (b -> a)
+        log_fwd <- log(x[a] / tot) + log(dest_prob(a, b, d)) -
+          log(min(x[a], maxMove))
+        log_back <- log(x_new[b] / tot) + log(dest_prob(b, a, d)) -
+          log(min(x_new[b], maxMove))
+        values(model, targetAsScalar) <<- x_new
+        logMHR <- model$calculateDiff(calcNodes) + log_back - log_fwd
+        if (decide(logMHR)) {
+          nimCopy(from = model, to = mvSaved, row = 1, nodes = calcNodes,
+                  logProb = TRUE)
+        } else {
+          nimCopy(from = mvSaved, to = model, row = 1, nodes = calcNodes,
+                  logProb = TRUE)
+        }
+      }
+    }
+  },
+  methods = list(
+    # probability of proposing destination b from source a
+    dest_prob = function(a = double(), b = double(), d = double()) {
+      n_nb <- 2
+      if (a == 1 | a == d) n_nb <- 1
+      p <- 0.5 / (d - 1)
+      if (abs(a - b) == 1) p <- p + 0.5 / n_nb
+      returnType(double())
+      return(p)
+    },
+    reset = function() {}
+  )
+)
+assign("sampler_sum_preserving", sampler_sum_preserving, envir = .GlobalEnv)
+
+# replace the default samplers on the unmeasured catch sizes (one per size)
+# with one sum-preserving sampler per occasion with unmeasured catch
+use_sum_preserving_samplers <- function(conf, constants) {
+  if (is.null(constants$n_u) || constants$n_u == 0) return(invisible(conf))
+  for (u in seq_len(constants$n_u)) {
+    j <- constants$u_pair[u]
+    node <- sprintf("C_U[%d, %d, 1:%d]", constants$occ_t[j],
+                    constants$occ_y[j], constants$n_size)
+    conf$removeSamplers(node)
+    conf$addSampler(target = node, type = "sampler_sum_preserving")
+  }
+  invisible(conf)
+}

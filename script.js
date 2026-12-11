@@ -943,12 +943,36 @@ function buildModelExportRows() {
   return { catchRows, effortRows };
 }
 
+// The hosting platform answers with its own error page (502/503/504) while
+// the app's server is unreachable, e.g. while it restarts on another machine
+const SERVER_UNAVAILABLE_MESSAGE = 'The server is temporarily unavailable (it may be restarting). Your data is still in this page, so please try again in a minute or two.';
+class ServerUnavailable extends Error {}
+
 async function parseJsonResponse(response) {
   const text = await response.text();
   try {
     return JSON.parse(text);
   } catch (error) {
+    if (response.status >= 500) throw new ServerUnavailable(SERVER_UNAVAILABLE_MESSAGE);
     throw new Error('The server did not return a valid response. Make sure the app is running via "node server.js" (not a plain static file server), since this feature needs its API.');
+  }
+}
+
+// fetch + parseJsonResponse, retrying for about 2 minutes while the server is
+// unavailable. A request that may have reached the server (a network error
+// on a POST) isn't retried, so a run is never started twice.
+async function fetchJsonWithRetry(url, options = {}) {
+  const canRetryNetworkError = !options.method || options.method === 'GET';
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(url, options);
+      return { response, body: await parseJsonResponse(response) };
+    } catch (error) {
+      const retriable = error instanceof ServerUnavailable || (canRetryNetworkError && error instanceof TypeError);
+      if (!retriable) throw error;
+      if (attempt >= 40) throw new ServerUnavailable(SERVER_UNAVAILABLE_MESSAGE);
+      await new Promise((resolve) => { setTimeout(resolve, 3000); });
+    }
   }
 }
 
@@ -993,12 +1017,11 @@ function runJob(kind, payload, onProgress) {
 
   return (async () => {
     try {
-      const startResponse = await fetch('api/jobs', {
+      const { response: startResponse, body: started } = await fetchJsonWithRetry('api/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: kind, ...payload }),
       });
-      const started = await parseJsonResponse(startResponse);
       if (!startResponse.ok) throw new Error(started.error || 'Could not start the run.');
       handle.id = started.id;
       if (handle.cancelled) { deleteJob(handle.id); throw new JobCancelled(); }
@@ -1014,7 +1037,9 @@ function runJob(kind, payload, onProgress) {
           failures = 0;
         } catch (error) {
           // a brief network hiccup shouldn't end the run; a missing job should
-          if (/run it again|interrupted/i.test(error.message) || ++failures > 20) throw error;
+          // (~2 minutes, long enough for the server to restart; a run that
+          // was going when it restarted then reports itself interrupted)
+          if (/run it again|interrupted/i.test(error.message) || ++failures > 80) throw error;
           await wait(1500);
           continue;
         }
@@ -1025,8 +1050,7 @@ function runJob(kind, payload, onProgress) {
         await wait(1500);
       }
 
-      const resultResponse = await fetch(`api/jobs/${handle.id}/result`);
-      const result = await parseJsonResponse(resultResponse);
+      const { response: resultResponse, body: result } = await fetchJsonWithRetry(`api/jobs/${handle.id}/result`);
       if (!resultResponse.ok) throw new Error(result.error || 'Could not collect the results.');
       if (handle.cancelled) throw new JobCancelled();
       return result;

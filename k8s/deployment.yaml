@@ -21,6 +21,12 @@ spec:
       labels:
         app: egc-decision-support
     spec:
+      # The R chain workers outlive their parent process by a moment and
+      # are then adopted by the first process in the pod. node server.js
+      # doesn't clear away finished processes it didn't start, so they'd
+      # pile up as "zombie" entries; sharing the process namespace makes
+      # Kubernetes' own small pause process first, and it does.
+      shareProcessNamespace: true
       containers:
         - name: app
           # the tag is set in kustomization.yaml
@@ -66,13 +72,22 @@ spec:
           # Memory peaks while the 4 chains compile the model's C++ code at
           # the same time: about 9.6 GB for 3 years of data. Going over the
           # limit kills the container (OOMKilled) and the run is lost.
+          #
+          # ephemeral-storage is the node's local disk, used for R's temporary
+          # files: nimble's compiled code is ~100 MB per R process, so ~0.6 GB
+          # during a fit (plus a kept-alive fit's ~0.6 GB). Reserving it means
+          # the pod is only placed on a node with that much free, and isn't
+          # first in line to be evicted when a node runs low on disk. Going
+          # over the limit gets the pod evicted, so it's set well above use.
           resources:
             requests:
               cpu: "4"
               memory: 16Gi
+              ephemeral-storage: 2Gi
             limits:
               cpu: "4"
               memory: 16Gi
+              ephemeral-storage: 6Gi
           # Model fits run as separate R processes, so the web server keeps
           # answering these checks while they run.
           readinessProbe:

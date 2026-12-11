@@ -203,7 +203,7 @@ build_model_inputs <- function(data_dir) {
     data$C_U <- C_U
     data$C_T_nosize <- C_T_nosize
     data$C_hist_nosize <- grp$C_hist_nosize
-    if (length(u_pair) > 0) data$removal_ok <- rep(1, length(u_pair))
+    if (length(u_pair) > 0) data$total_ok <- rep(1, length(u_pair))
 
     # starting sizes for the unmeasured catch: split each occasion's total
     # in proportion to that occasion's measured catch (or the year's, or all

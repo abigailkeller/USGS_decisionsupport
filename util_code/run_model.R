@@ -108,6 +108,12 @@ invisible(clusterEvalQ(cl, {
     mcmcConf_myModel$addSampler(target = overwinter_nodes, type = "AF_slice")
   }
 
+  # data with unmeasured catches: their estimated sizes must keep adding up
+  # to the observed totals (see model_code_multiyear_subset.R)
+  if (exists("use_sum_preserving_samplers")) {
+    use_sum_preserving_samplers(mcmcConf_myModel, constants)
+  }
+
   # build MCMC
   myMCMC <- buildMCMC(mcmcConf_myModel)
 

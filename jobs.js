@@ -23,6 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const { spawn } = require('child_process');
 
 const ROOT = __dirname;
@@ -48,6 +49,34 @@ const parked = new Map();
 // found" and tells the user the run was interrupted.
 fs.rmSync(JOBS_DIR, { recursive: true, force: true });
 fs.mkdirSync(JOBS_DIR, { recursive: true });
+
+// R's temporary files, including nimble's compiled model code (~100 MB per
+// R process), go in a folder per R process here, deleted when it exits. R
+// deletes its own temporary folder only when it exits normally, so without
+// this every run that was stopped (cancelled, abandoned, or a kept-alive fit
+// released) left its files behind, until the pod ran out of local disk and
+// was evicted. The chain workers R starts inherit the folder.
+const R_TMP_ROOT = path.join(os.tmpdir(), 'egc-r');
+fs.rmSync(R_TMP_ROOT, { recursive: true, force: true });
+fs.mkdirSync(R_TMP_ROOT, { recursive: true });
+
+function spawnR(args, stdio) {
+  const tmpDir = fs.mkdtempSync(path.join(R_TMP_ROOT, 'r-'));
+  const cleanUp = () => fs.rm(tmpDir, { recursive: true, force: true }, () => {});
+  // detached, so the R process leads its own group (incl. workers) and
+  // killTree can stop them all
+  const child = spawn('Rscript', args, {
+    cwd: ROOT, detached: true, stdio, env: { ...process.env, TMPDIR: tmpDir },
+  });
+  child.on('exit', () => {
+    // stop any chain workers still running (e.g. the parent crashed), so
+    // none are left writing to the folder
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { /* none left */ }
+    cleanUp();
+  });
+  child.on('error', cleanUp);
+  return child;
+}
 
 const newId = () => crypto.randomBytes(16).toString('hex');
 const isJobId = (id) => /^[0-9a-f]{32}$/.test(id);
@@ -124,7 +153,7 @@ function removeJob(job) {
 }
 
 function killTree(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   // started detached, so the R process leads its own group (incl. workers)
   try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }
 }
@@ -168,7 +197,7 @@ function runR(job, args, { progressPath } = {}) {
   return new Promise((resolve, reject) => {
     if (job.status === 'cancelled') return reject(new JobError('Cancelled.'));
     let stderr = '';
-    const child = spawn('Rscript', args, { cwd: ROOT, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnR(args, ['ignore', 'pipe', 'pipe']);
     job.child = child;
     let stdout = '';
     child.stdout.on('data', (chunk) => { stdout += chunk; });
@@ -196,7 +225,7 @@ function runR(job, args, { progressPath } = {}) {
 function runFitProcess(job, args, progressPath) {
   return new Promise((resolve, reject) => {
     let stderr = '';
-    const child = spawn('Rscript', args, { cwd: ROOT, detached: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    const child = spawnR(args, ['pipe', 'ignore', 'pipe']);
     child.stdin.on('error', () => {}); // ignore EPIPE if it exits first
     child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8000); });
     job.child = child;
