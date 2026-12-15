@@ -22,4 +22,4 @@ resources:
 
 images:
   - name: ghcr.io/abigailkeller/usgs_decisionsupport
-    newTag: sha-806f1e3
+    newTag: sha-2f50489
