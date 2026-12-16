@@ -131,6 +131,18 @@ footer span:first-child { color: var(--ink); font-weight: 700; }
 .homepage-dialog .dialog-close { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; color: var(--ink); background: white; border: 1px solid var(--line); border-radius: 50%; font-size: 18px; line-height: 1; cursor: pointer; }
 .homepage-dialog .dialog-close:hover { border-color: var(--mint-deep); color: var(--mint-deep); }
 .dataset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 40px; }
+.measurement-question { margin: 40px 0 0; padding: 18px 20px; background: white; border: 1px solid var(--line); }
+.measurement-question legend { float: left; width: 100%; margin-bottom: 12px; padding: 0; color: var(--ink); font-size: 14px; font-weight: 600; }
+.measurement-options { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; clear: both; }
+.measurement-option { display: flex; align-items: flex-start; gap: 10px; padding: 14px; background: white; border: 1px solid var(--line); cursor: pointer; }
+.measurement-option:has(input:checked) { border-color: var(--mint-deep); background: #f1faf3; }
+.measurement-option input { margin-top: 2px; accent-color: var(--mint-deep); }
+.measurement-option span { display: grid; gap: 4px; }
+.measurement-option strong { font-size: 13px; }
+.measurement-option small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.measurement-question .field-hint { margin: 10px 0 0; }
+.dataset-grid.is-locked { opacity: .45; pointer-events: none; }
+@media (max-width: 800px) { .measurement-options { grid-template-columns: 1fr; } }
 .dataset-card, .chart-panel, .training-card { min-width: 0; padding: 20px; background: white; border: 1px solid var(--line); }
 .dataset-title { display: grid; grid-template-columns: 31px 1fr 22px; align-items: start; gap: 10px; }
 .dataset-icon { display: grid; width: 28px; height: 28px; place-items: center; color: var(--coral); background: #fff0ec; border-radius: 50%; font-size: 11px; font-weight: 700; }

@@ -133,7 +133,11 @@ function startFitJob(payload) {
     const catchPath = path.join(job.dir, 'catch.csv');
     const effortPath = path.join(job.dir, 'effort.csv');
     writeCsv(catchPath, ['Date', 'Trap_Type', 'Trap_Number', 'Size_mm'], catchRows);
-    writeCsv(effortPath, ['Date', 'Trap_Type', 'Trap_Number'], effortRows);
+    // a 4th column, sent when not every crab was measured, says whether
+    // each trap's crabs were measured (yes/no; see prep_model_data.R)
+    const effortHeader = ['Date', 'Trap_Type', 'Trap_Number'];
+    if (effortRows[0].length >= 4) effortHeader.push('Measured');
+    writeCsv(effortPath, effortHeader, effortRows);
 
     const modelDataDir = path.join(job.dir, 'model_data');
     job.progress = { phase: 'preparing', message: 'Building model inputs from your catch and effort data...' };

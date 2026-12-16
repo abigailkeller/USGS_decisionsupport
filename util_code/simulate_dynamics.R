@@ -67,7 +67,7 @@ write_progress("saving", n_draw, n_draw, "Summarizing results...")
 
 result <- summarize_dynamics(N_post, with_year_dim(CmyModel$C_T), model_inputs$n_occ,
                              model_inputs$n_year, model_inputs$occ_t,
-                             model_inputs$occ_y, model_inputs$totalo,
+                             model_inputs$occ_y, model_inputs$size_traps,
                              model_inputs$x, years, biweek)
 result$overwinter <- summarize_overwinter(samp_mat, model_inputs$x, years)
 # recruits enter the population at the occasion after the one flagged in

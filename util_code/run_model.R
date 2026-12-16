@@ -229,7 +229,7 @@ run_analysis_reusing_worker <- function(posterior_path, analyze_output_path,
 
   result <- summarize_dynamics(N_post_result, C_T_result, model_inputs$n_occ,
                                model_inputs$n_year, model_inputs$occ_t,
-                               model_inputs$occ_y, model_inputs$totalo,
+                               model_inputs$occ_y, model_inputs$size_traps,
                                model_inputs$x, years, biweek)
   result$overwinter <- summarize_overwinter(samp_mat, model_inputs$x, years)
   # recruits enter the population at the occasion after the one flagged in

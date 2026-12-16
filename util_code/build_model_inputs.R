@@ -178,16 +178,11 @@ build_model_inputs <- function(data_dir) {
     multiyear = "util_code/model_code_multiyear.R",
     independent = "util_code/model_code_independentyears.R")
 
-  # Some traps' crabs counted but not measured: the multi-year model has a
-  # version that uses those catches (model_code_multiyear_subset.R); the
-  # other model types don't yet
+  # Some traps' crabs counted but not measured: each model type has a
+  # "_subset" version that uses those catches (e.g.
+  # model_code_multiyear_subset.R)
   if (has_unmeasured) {
-    if (!multiyear) {
-      stop("Some traps' crabs were counted without sizes. This is only ",
-           "supported so far for multiple years of data that include ",
-           "consecutive years.")
-    }
-    model_code_path <- "util_code/model_code_multiyear_subset.R"
+    model_code_path <- sub("\\.R$", "_subset.R", model_code_path)
     grp_n_meas <- grp$grp_n * grp$grp_meas
     constants$grp_n_meas <- grp_n_meas
     constants$grp_n_nosize <- grp$grp_n - grp_n_meas
@@ -229,7 +224,19 @@ build_model_inputs <- function(data_dir) {
       if (sum(weights) == 0) weights <- apply(C_T, 3, sum)
       C_U_init[t, yy, ] <- allocate(C_T_nosize[t, yy], weights)
     }
+
+    # the one-year model has no year dimension (occasion x size, and
+    # occasion for the unmeasured totals)
+    if (model_type == "oneyear") {
+      data$C_U <- data$C_U[, 1, ]
+      data$C_T_nosize <- data$C_T_nosize[, 1]
+      C_U_init <- C_U_init[, 1, ]
+    }
   }
+
+  # traps whose crabs are counted by size on each occasion (for observed
+  # catch per trap by size): all traps, or only the measured ones
+  size_traps <- if (has_unmeasured) rowSums(constants$grp_n_meas) else totalo
 
   # the multi-year model projects adults from one year into the next
   # through an overwinter growth kernel with no natural mortality applied
@@ -314,6 +321,7 @@ build_model_inputs <- function(data_dir) {
     occ_t = occ_t,
     occ_y = occ_y,
     totalo = totalo,
+    size_traps = size_traps,
     x = x,
     lambda_floor = lambda_floor
   )

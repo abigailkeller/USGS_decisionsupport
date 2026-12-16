@@ -22,7 +22,9 @@ summarize_dynamics <- function(N_post, C_T, n_occ, n_year, occ_t, occ_y,
   tot_lo  <- apply(tot, c(2, 3), quantile, 0.025)
   tot_hi  <- apply(tot, c(2, 3), quantile, 0.975)
 
-  # CPUE from the observed catch and effort
+  # CPUE from the observed catch and effort; `totalo` is the number of traps
+  # whose catch was counted by size (only the measured ones when some traps
+  # weren't measured)
   traps <- matrix(0L, nrow = n_occ, ncol = n_year)
   traps[cbind(occ_t, occ_y)] <- totalo
   cpue <- sweep(C_T, c(1, 2), traps, "/")
