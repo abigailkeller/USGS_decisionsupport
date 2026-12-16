@@ -63,13 +63,16 @@ colnames(effort) <- c("date", "trap_type", "trap_id")
 # not stated: decided below from whether its crabs have sizes
 effort$measured_stated <- effort_measured
 
-# convert to lower and remove spaces
+# convert to lower case and remove whitespace, so trap IDs and types match
+# regardless of capitalization or spacing (the app's data checks compare them
+# the same way; see runQualityChecks in script.js). Each crab is then joined
+# to its trap by trap ID, trap type and date.
 catch <- catch %>% 
   mutate(across(c(trap_type, trap_id), tolower)) %>% 
-  mutate(across(c(trap_type, trap_id),  ~ gsub(" ", "", .x)))
+  mutate(across(c(trap_type, trap_id),  ~ gsub("[[:space:]]", "", .x)))
 effort <- effort %>% 
   mutate(across(c(trap_type, trap_id), tolower)) %>% 
-  mutate(across(c(trap_type, trap_id),  ~ gsub(" ", "", .x)))
+  mutate(across(c(trap_type, trap_id),  ~ gsub("[[:space:]]", "", .x)))
 
 # keep only fukui, minnow, shrimp
 catch <- catch[catch$trap_type %in% c("minnow", "fukui", "shrimp"), ]

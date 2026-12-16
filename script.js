@@ -344,7 +344,10 @@ function runQualityChecks() {
     return results;
   }
   const isBlank = (value) => !String(value ?? '').trim();
-  const normalizeTrapId = (value) => String(value ?? '').trim().replace(/\s+/g, ' ');
+  // trap IDs and types are compared as prep_model_data.R compares them when
+  // it joins catch to effort: ignoring capitalization and whitespace
+  const normalizeTrapId = (value) => String(value ?? '').replace(/\s+/g, '').toLowerCase();
+  const normalizeTrapType = (value) => String(value ?? '').replace(/\s+/g, '').toLowerCase();
 
   // with partly measured data, a crab's size may be blank or NA (counted
   // but not measured)
@@ -414,43 +417,48 @@ function runQualityChecks() {
   }
 
   const dateKey = (date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-  const effortDeployments = new Set(effortRows.map((row) => {
-    const trapId = normalizeTrapId(row[effortCols.trapId]);
-    const date = effortFormat && !isBlank(row[effortCols.dateChecked]) ? parseDateWithFormat(row[effortCols.dateChecked], effortFormat) : null;
-    return trapId && date ? `${trapId}|${dateKey(date)}` : null;
-  }).filter(Boolean));
   const formatDateForDisplay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  // A trap deployment, identified the way prep_model_data.R joins each crab
+  // to its trap: trap ID, trap type and date. null when the trap ID or date
+  // is missing or invalid (reported by the checks above).
+  const catchDate = (row) => (catchFormat && !isBlank(row[catchCols.date]) ? parseDateWithFormat(row[catchCols.date], catchFormat) : null);
+  const effortDate = (row) => (effortFormat && !isBlank(row[effortCols.dateChecked]) ? parseDateWithFormat(row[effortCols.dateChecked], effortFormat) : null);
+  const deploymentKey = (trapId, trapType, date) => {
+    const id = normalizeTrapId(trapId);
+    return id && date ? `${id}|${normalizeTrapType(trapType)}|${dateKey(date)}` : null;
+  };
+  const catchKey = (row) => deploymentKey(row[catchCols.trapId], row[catchCols.trapType], catchDate(row));
+  const effortKey = (row) => deploymentKey(row[effortCols.trapId], row[effortCols.trapType], effortDate(row));
+  const deploymentLabel = (row) => `${formatDateForDisplay(catchDate(row))} / ${String(row[catchCols.trapId]).trim()} (${normalizeTrapType(row[catchCols.trapType])})`;
+
+  const effortDeployments = new Set(effortRows.map(effortKey).filter(Boolean));
   const unmatchedRows = catchRows.filter((row) => {
-    const trapId = normalizeTrapId(row[catchCols.trapId]);
-    const date = catchFormat && !isBlank(row[catchCols.date]) ? parseDateWithFormat(row[catchCols.date], catchFormat) : null;
-    if (!trapId || !date) return false;
-    return !effortDeployments.has(`${trapId}|${dateKey(date)}`);
-  }).map((row) => `${formatDateForDisplay(parseDateWithFormat(row[catchCols.date], catchFormat))} / ${normalizeTrapId(row[catchCols.trapId])}`);
+    const key = catchKey(row);
+    return key !== null && !effortDeployments.has(key);
+  }).map(deploymentLabel);
   results.push(unmatchedRows.length === 0
-    ? { status: 'pass', message: 'Every catch record\'s date and trap ID match a deployment in the effort data.' }
-    : { status: 'warning', message: `${unmatchedRows.length} catch row(s) have a date/trap ID combination that isn't in the effort data: ${unmatchedRows.join(', ')}. These rows will be removed in subsequent analyses.` });
+    ? { status: 'pass', message: 'Every catch record\'s date, trap ID and trap type match a deployment in the effort data.' }
+    : { status: 'warning', message: `${unmatchedRows.length} catch row(s) have a date, trap ID and trap type combination that isn't in the effort data: ${unmatchedRows.join(', ')}. These rows will be removed in subsequent analyses. Trap IDs are matched ignoring capitalization and spaces.` });
 
   // measurement is all or nothing per trap: every crab in a trap marked
   // measured ("yes") must have a size, and no crab in a trap marked not
-  // measured ("no") may have one. Catch rows are matched to effort rows by
-  // trap ID and date, as in the check above, since a trap ID can be reused
-  // on different dates.
+  // measured ("no") may have one. Crabs are matched to traps as in the check
+  // above (trap ID, trap type and date), since a trap ID can be reused on
+  // different dates.
   if (partial) {
     const measuredByDeployment = new Map();
     effortRows.forEach((row) => {
-      const trapId = normalizeTrapId(row[effortCols.trapId]);
-      const date = effortFormat && !isBlank(row[effortCols.dateChecked]) ? parseDateWithFormat(row[effortCols.dateChecked], effortFormat) : null;
-      if (trapId && date) measuredByDeployment.set(`${trapId}|${dateKey(date)}`, normalizeMeasured(row[effortCols.measured]));
+      const key = effortKey(row);
+      if (key) measuredByDeployment.set(key, normalizeMeasured(row[effortCols.measured]));
     });
-    // deployment key -> "date / trap ID" label, for traps that break the rule
+    // deployment key -> "date / trap ID (type)" label, for traps that break
+    // the rule
     const yesWithMissing = new Map();
     const noWithSizes = new Map();
     catchRows.forEach((row) => {
-      const trapId = normalizeTrapId(row[catchCols.trapId]);
-      const date = catchFormat && !isBlank(row[catchCols.date]) ? parseDateWithFormat(row[catchCols.date], catchFormat) : null;
-      if (!trapId || !date) return;
-      const key = `${trapId}|${dateKey(date)}`;
-      const label = `${formatDateForDisplay(date)} / ${trapId}`;
+      const key = catchKey(row);
+      if (!key) return;
+      const label = deploymentLabel(row);
       const missing = isMissingSize(row[catchCols.size]);
       if (missing && measuredByDeployment.get(key) === 'yes') yesWithMissing.set(key, label);
       if (!missing && measuredByDeployment.get(key) === 'no') noWithSizes.set(key, label);
@@ -473,13 +481,14 @@ function runQualityChecks() {
   const seenDeployments = new Set();
   let duplicateDeployments = 0;
   effortRows.forEach((row) => {
-    const key = `${normalizeTrapId(row[effortCols.trapId])}|${row[effortCols.dateChecked]}`;
+    // rows with an invalid date fall back to the date as written
+    const key = effortKey(row) ?? `${normalizeTrapId(row[effortCols.trapId])}|${normalizeTrapType(row[effortCols.trapType])}|${row[effortCols.dateChecked]}`;
     if (seenDeployments.has(key)) duplicateDeployments += 1;
     else seenDeployments.add(key);
   });
   results.push(duplicateDeployments === 0
     ? { status: 'pass', message: 'No duplicate trap deployments found in the effort data.' }
-    : { status: 'warning', message: `${duplicateDeployments} effort row(s) repeat the same trap ID and date checked.` });
+    : { status: 'warning', message: `${duplicateDeployments} effort row(s) repeat the same trap ID, trap type and date checked.` });
 
   return results;
 }
@@ -1021,27 +1030,21 @@ document.querySelector('#regime-next-button').addEventListener('click', () => {
 document.querySelectorAll('.back-button-control').forEach((button) => button.addEventListener('click', () => goToStep(Number(button.dataset.back))));
 stepLinks.forEach((link) => link.addEventListener('click', () => goToStep(Number(link.dataset.step))));
 
-// The uploads wait for the answer to "Are the sizes of all crabs measured in
-// your data set?". Changing the answer after uploading changes the columns
-// to select and the checks, so the checks and any model run are reset.
-function setUploadsLocked(locked) {
-  document.querySelector('#dataset-grid').classList.toggle('is-locked', locked);
-  document.querySelectorAll('.drop-zone').forEach((zone) => {
-    zone.tabIndex = locked ? -1 : 0;
-    zone.setAttribute('aria-disabled', String(locked));
-    zone.querySelectorAll('input, button').forEach((control) => { control.disabled = locked; });
+// The file uploads, data quality checks and confirmation appear once "Are
+// the sizes of all crabs measured in your data set?" is answered. Changing
+// the answer after uploading changes the columns to select and the checks,
+// so the checks and any model run are reset.
+function showUploads() {
+  ['#dataset-grid', '#quality-check-panel', '#confirm-row'].forEach((selector) => {
+    document.querySelector(selector).hidden = false;
   });
 }
-setUploadsLocked(true);
 document.querySelectorAll('input[name="all-measured"]').forEach((radio) => radio.addEventListener('change', () => {
   if (!radio.checked) return;
   const answer = radio.value === 'yes';
   const changed = allCrabsMeasured !== null && allCrabsMeasured !== answer;
   allCrabsMeasured = answer;
-  setUploadsLocked(false);
-  document.querySelector('#measurement-question-hint').textContent = answer
-    ? 'Every crab in your catch data should have a size.'
-    : 'Select the effort data\'s measured column below. Crabs that weren\'t measured can have a blank or "NA" size.';
+  showUploads();
   if (changed) {
     resetQualityChecks();
     resetRegimeEstimation();
