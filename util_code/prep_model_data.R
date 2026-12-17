@@ -21,6 +21,9 @@ output_dir <- if (length(args) >= 3) args[3] else "data/model_data"
 date_format_catch <- if (length(args) >= 4) args[4] else "%m/%d/%Y"
 date_format_effort <- if (length(args) >= 5) args[5] else "%m/%d/%Y"
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+# trap-level data: clear any aggregated-data marker left in this folder by
+# prep_model_data_agg.R, so build_model_inputs.R reads these files
+unlink(file.path(output_dir, "aggregated.rds"))
 
 # create parameters for IPM mesh
 min.size <- 0

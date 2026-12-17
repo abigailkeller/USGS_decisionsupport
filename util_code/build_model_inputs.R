@@ -63,7 +63,10 @@ group_traps <- function(C, totalo, f_index, s_index, m_index, soak_days,
 }
 
 build_model_inputs <- function(data_dir) {
-  C <- readRDS(file.path(data_dir, "counts.rds"))
+  # data not recorded trap by trap, prepared by prep_model_data_agg.R:
+  # effort is trap-days per trap type and biweek, and catch is per biweek
+  # split by trap type; fit with the "_agg" model versions
+  aggregated <- file.exists(file.path(data_dir, "aggregated.rds"))
   C_T <- readRDS(file.path(data_dir, "ncap.rds"))
 
   n_occ <- readRDS(file.path(data_dir, "n_occ.rds"))
@@ -72,37 +75,57 @@ build_model_inputs <- function(data_dir) {
   occ_t <- readRDS(file.path(data_dir, "occ_t.rds"))
   occ_y <- readRDS(file.path(data_dir, "occ_y.rds"))
   D <- readRDS(file.path(data_dir, "D.rds"))
-  totalo <- readRDS(file.path(data_dir, "totalo.rds"))
-  soak_days <- readRDS(file.path(data_dir, "soak_days.rds"))
-  m_index <- readRDS(file.path(data_dir, "m_index.rds"))
-  f_index <- readRDS(file.path(data_dir, "f_index.rds"))
-  s_index <- readRDS(file.path(data_dir, "s_index.rds"))
-
   b <- readRDS(file.path(data_dir, "b.rds"))
   x <- readRDS(file.path(data_dir, "x.rds"))
-
-  # traps whose crabs were counted but not measured (written by
-  # prep_model_data.R; absent for data prepared before this existed, which
-  # had every trap measured)
-  read_optional <- function(name, default) {
-    path <- file.path(data_dir, name)
-    if (file.exists(path)) readRDS(path) else default
-  }
-  meas_index <- read_optional("measured_index.rds", matrix(1, n_pair, dim(C)[2]))
-  C_nosize <- read_optional("counts_nosize.rds", matrix(0, n_pair, dim(C)[2]))
-  C_T_nosize <- read_optional("ncap_nosize.rds", matrix(0L, n_occ, n_year))
-  # only real traps count (rows are padded to the largest occasion)
-  real_trap <- outer(seq_len(n_pair), seq_len(dim(C)[2]),
-                     function(j, i) i <= totalo[j])
-  has_unmeasured <- any(meas_index[real_trap] == 0)
 
   # data structures to introduce recruits into the model at t = 2 and t = 6
   recruit_intro1 <- recruit_intro2 <- rep(0, length(D))
   recruit_intro1[2] <- 1
   recruit_intro2[6] <- 1
 
-  grp <- group_traps(C, totalo, f_index, s_index, m_index, soak_days,
-                     meas_index, C_nosize)
+  if (aggregated) {
+    # trap-days [biweek, type] and catch by type [biweek, type, size];
+    # types are Fukui, minnow, shrimp
+    trap_days <- readRDS(file.path(data_dir, "trap_days.rds"))
+    C_by_type <- readRDS(file.path(data_dir, "ncap_by_type.rds"))
+    # one group of traps per type, given as trap-days with a soak time of 1
+    # (a trap's catch rate is proportional to its soak time); a type that
+    # wasn't set has 0 trap-days and contributes nothing
+    type_matrix <- function(v) matrix(v, n_pair, 3, byrow = TRUE)
+    grp <- list(max_grp = 3, grp_n = unname(trap_days),
+                grp_f = type_matrix(c(1, 0, 0)),
+                grp_m = type_matrix(c(0, 1, 0)),
+                grp_s = type_matrix(c(0, 0, 1)),
+                grp_soak = type_matrix(1))
+    # trap-days per biweek, used in place of the number of traps below
+    totalo <- rowSums(trap_days)
+    has_unmeasured <- FALSE
+  } else {
+    C <- readRDS(file.path(data_dir, "counts.rds"))
+    totalo <- readRDS(file.path(data_dir, "totalo.rds"))
+    soak_days <- readRDS(file.path(data_dir, "soak_days.rds"))
+    m_index <- readRDS(file.path(data_dir, "m_index.rds"))
+    f_index <- readRDS(file.path(data_dir, "f_index.rds"))
+    s_index <- readRDS(file.path(data_dir, "s_index.rds"))
+
+    # traps whose crabs were counted but not measured (written by
+    # prep_model_data.R; absent for data prepared before this existed, which
+    # had every trap measured)
+    read_optional <- function(name, default) {
+      path <- file.path(data_dir, name)
+      if (file.exists(path)) readRDS(path) else default
+    }
+    meas_index <- read_optional("measured_index.rds", matrix(1, n_pair, dim(C)[2]))
+    C_nosize <- read_optional("counts_nosize.rds", matrix(0, n_pair, dim(C)[2]))
+    C_T_nosize <- read_optional("ncap_nosize.rds", matrix(0L, n_occ, n_year))
+    # only real traps count (rows are padded to the largest occasion)
+    real_trap <- outer(seq_len(n_pair), seq_len(dim(C)[2]),
+                       function(j, i) i <= totalo[j])
+    has_unmeasured <- any(meas_index[real_trap] == 0)
+
+    grp <- group_traps(C, totalo, f_index, s_index, m_index, soak_days,
+                       meas_index, C_nosize)
+  }
 
   constants <- list(
     n_year = n_year,
@@ -119,7 +142,6 @@ build_model_inputs <- function(data_dir) {
     grp_s = grp$grp_s,
     grp_m = grp$grp_m,
     grp_soak = grp$grp_soak,
-    max_count = grp$max_count,
     x = x,
     D = D,
     recruit_intro1 = recruit_intro1,
@@ -128,10 +150,23 @@ build_model_inputs <- function(data_dir) {
   )
 
   # the one-year model has no year dimension (occasion x size)
-  data <- list(
-    C_T = if (n_year > 1) C_T else C_T[, 1, ],
-    C_hist = grp$C_hist
-  )
+  data <- list(C_T = if (n_year > 1) C_T else C_T[, 1, ])
+
+  if (aggregated) {
+    # biweeks with any catch (type_pair; biweeks without catch have nothing
+    # to split across trap types), and their catch by type
+    # (C_type[u, type, size]). Padded with an unused 0, see start_idx below
+    type_pair <- which(apply(C_by_type, 1, sum) > 0)
+    constants$n_type_pair <- length(type_pair)
+    constants$type_pair <- c(type_pair, 0L)
+    if (length(type_pair) > 0) {
+      data$C_type <- unname(C_by_type[type_pair, , , drop = FALSE])
+    }
+  } else {
+    # trap-level catches: traps in each group that caught each count
+    constants$max_count <- grp$max_count
+    data$C_hist <- grp$C_hist
+  }
 
   # crude capture probability from the fixed selectivity parameters, used
   # only to seed reasonable initial abundances (not part of the model itself)
@@ -177,6 +212,10 @@ build_model_inputs <- function(data_dir) {
     oneyear = "util_code/model_code_oneyear.R",
     multiyear = "util_code/model_code_multiyear.R",
     independent = "util_code/model_code_independentyears.R")
+
+  # data not recorded trap by trap: each model type has an "_agg" version
+  # (e.g. model_code_multiyear_agg.R)
+  if (aggregated) model_code_path <- sub("\\.R$", "_agg.R", model_code_path)
 
   # Some traps' crabs counted but not measured: each model type has a
   # "_subset" version that uses those catches (e.g.
@@ -235,7 +274,8 @@ build_model_inputs <- function(data_dir) {
   }
 
   # traps whose crabs are counted by size on each occasion (for observed
-  # catch per trap by size): all traps, or only the measured ones
+  # catch per trap by size): all traps, or only the measured ones (or
+  # trap-days, for aggregated data)
   size_traps <- if (has_unmeasured) rowSums(constants$grp_n_meas) else totalo
 
   # the multi-year model projects adults from one year into the next
@@ -315,6 +355,7 @@ build_model_inputs <- function(data_dir) {
     model_type = model_type,
     model_code_path = model_code_path,
     has_unmeasured = has_unmeasured,
+    aggregated = aggregated,
     n_year = n_year,
     n_occ = n_occ,
     n_pair = n_pair,
