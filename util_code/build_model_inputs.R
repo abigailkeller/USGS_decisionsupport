@@ -99,7 +99,17 @@ build_model_inputs <- function(data_dir) {
                 grp_soak = type_matrix(1))
     # trap-days per biweek, used in place of the number of traps below
     totalo <- rowSums(trap_days)
-    has_unmeasured <- FALSE
+
+    # crabs counted but not measured (a subsample of the catch measured):
+    # totals [occasion, year] and by type [biweek, type] (absent for data
+    # prepared before this existed, which had every crab measured)
+    nosize_path <- file.path(data_dir, "ncap_nosize.rds")
+    C_T_nosize <- if (file.exists(nosize_path)) readRDS(nosize_path) else
+      matrix(0L, n_occ, n_year)
+    C_type_nosize <- if (file.exists(nosize_path)) {
+      readRDS(file.path(data_dir, "ncap_nosize_by_type.rds"))
+    } else matrix(0L, n_pair, 3)
+    has_unmeasured <- sum(C_T_nosize) > 0
   } else {
     C <- readRDS(file.path(data_dir, "counts.rds"))
     totalo <- readRDS(file.path(data_dir, "totalo.rds"))
@@ -220,9 +230,26 @@ build_model_inputs <- function(data_dir) {
   # Some traps' crabs counted but not measured: each model type has a
   # "_subset" version that uses those catches (e.g.
   # model_code_multiyear_subset.R)
+  # (model_code_multiyear_agg_subset.R etc. for aggregated data)
   if (has_unmeasured) {
     model_code_path <- sub("\\.R$", "_subset.R", model_code_path)
-    grp_n_meas <- grp$grp_n * grp$grp_meas
+    if (!file.exists(model_code_path)) {
+      stop("Data where only some crabs were measured can't be fit yet with ",
+           "aggregated data from ", if (n_year == 1) "a single year" else
+           "years with no two consecutive", ".")
+    }
+    if (aggregated) {
+      # a fraction of each type's catch was measured: split its trap-days
+      # into measured and unmeasured effort in that proportion (see
+      # model_code_multiyear_agg_subset.R). Types with no catch count as
+      # measured.
+      n_meas_type <- apply(C_by_type, c(1, 2), sum)
+      n_all_type <- n_meas_type + C_type_nosize
+      frac_meas <- ifelse(n_all_type > 0, n_meas_type / pmax(n_all_type, 1), 1)
+      grp_n_meas <- unname(trap_days * frac_meas)
+    } else {
+      grp_n_meas <- grp$grp_n * grp$grp_meas
+    }
     constants$grp_n_meas <- grp_n_meas
     constants$grp_n_nosize <- grp$grp_n - grp_n_meas
 
@@ -236,7 +263,15 @@ build_model_inputs <- function(data_dir) {
     for (j in u_pair) C_U[occ_t[j], occ_y[j], ] <- NA
     data$C_U <- C_U
     data$C_T_nosize <- C_T_nosize
-    data$C_hist_nosize <- grp$C_hist_nosize
+    if (aggregated) {
+      # measured catch by type only on biweeks with any measured catch
+      # (type_pair, set above); unmeasured totals by type on u_pair
+      if (length(u_pair) > 0) {
+        data$C_type_nosize <- unname(C_type_nosize[u_pair, , drop = FALSE])
+      }
+    } else {
+      data$C_hist_nosize <- grp$C_hist_nosize
+    }
     if (length(u_pair) > 0) data$removal_ok <- rep(1, length(u_pair))
 
     # starting sizes for the unmeasured catch: split each occasion's total

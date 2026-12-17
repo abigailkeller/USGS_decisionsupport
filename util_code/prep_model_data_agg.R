@@ -9,8 +9,12 @@ source("util_code/constants.R")
 # command-line args: <catch_csv> <effort_csv> <output_dir> <catch_date_format> <effort_date_format>
 #
 # Catch CSV columns: date, trap type, crab size (carapace width, mm). One row
-# per crab. Every crab must be measured, and its trap type must be fukui,
-# minnow or shrimp (in any capitalization); other crabs are dropped.
+# per crab. Its trap type must be fukui, minnow or shrimp (in any
+# capitalization); other crabs are dropped. A missing size (blank or NA)
+# means the crab was counted but not measured: if only a subsample of a
+# date's catch was measured, the measured crabs are taken to be a random
+# sample of that catch with respect to size (see
+# model_code_multiyear_agg_subset.R).
 # Effort CSV columns: date, trap type, number of traps, and optionally soak
 # days per trap (default 1). One row per date and trap type; rows for the
 # same date and type are added up. A trap's catch rate is proportional to
@@ -74,14 +78,11 @@ if (any(bad)) {
   effort <- effort[!bad, ]
 }
 effort$trap_days <- effort$n_traps * effort$soak
+# rows with no traps set aren't effort (crabs on those dates are dropped below)
+effort <- effort[effort$trap_days > 0, ]
 
-# every crab must be measured: the aggregated models have no part for
-# crabs counted without a size
+# a missing size means the crab was counted but not measured
 catch$crab_size <- suppressWarnings(as.numeric(catch$crab_size))
-if (any(is.na(catch$crab_size))) {
-  stop(sum(is.na(catch$crab_size)), " crab(s) have no size. The aggregated ",
-       "model needs every crab measured.")
-}
 
 add_time <- function(d) {
   d$julian_day <- as.POSIXlt(d$date)$yday
@@ -134,7 +135,21 @@ stopifnot(!any(is.na(catch$pair)))
 catch$size_k <- findInterval(catch$crab_size, b, left.open = FALSE)
 # sizes outside the mesh (below 0 or 110 mm and up) are in no size class, as
 # in prep_model_data.R
-catch <- catch[catch$crab_size >= min.size & catch$crab_size < max.size, ]
+catch <- catch[is.na(catch$crab_size) |
+                 (catch$crab_size >= min.size & catch$crab_size < max.size), ]
+
+# crabs counted but not measured: total [occasion, year] and by type
+# [pair, type]
+nosize <- catch[is.na(catch$crab_size), ]
+catch <- catch[!is.na(catch$crab_size), ]
+C_T_nosize <- matrix(0L, n_occ, n_year, dimnames = list(NULL, years))
+C_type_nosize <- matrix(0L, n_pair, 3, dimnames = list(NULL, trap_types))
+for (r in seq_len(nrow(nosize))) {
+  j <- nosize$pair[r]
+  C_T_nosize[occ_t[j], occ_y[j]] <- C_T_nosize[occ_t[j], occ_y[j]] + 1L
+  i <- cbind(j, match(nosize$trap_type[r], trap_types))
+  C_type_nosize[i] <- C_type_nosize[i] + 1L
+}
 
 # total catch [occasion, year, size]
 C_T <- array(0L, dim = c(n_occ, n_year, nsize),
@@ -153,12 +168,18 @@ for (r in seq_len(nrow(catch))) {
 }
 
 message(n_pair, " sampled biweeks in ", n_year, " year(s); ", sum(C_T),
-        " crabs; ", round(sum(trap_days)), " trap-days.")
+        " crabs measured; ", round(sum(trap_days)), " trap-days.")
+if (sum(C_T_nosize) > 0) {
+  message(sum(C_T_nosize), " crabs counted without sizes.")
+}
 
 saveRDS(TRUE, file.path(output_dir, "aggregated.rds"))
 saveRDS(C_T, file.path(output_dir, "ncap.rds"))
 saveRDS(C_type, file.path(output_dir, "ncap_by_type.rds"))
 saveRDS(trap_days, file.path(output_dir, "trap_days.rds"))
+# crabs counted but not measured
+saveRDS(C_T_nosize, file.path(output_dir, "ncap_nosize.rds"))
+saveRDS(C_type_nosize, file.path(output_dir, "ncap_nosize_by_type.rds"))
 saveRDS(n_occ, file.path(output_dir, "n_occ.rds"))
 saveRDS(n_year, file.path(output_dir, "n_year.rds"))
 saveRDS(years, file.path(output_dir, "years.rds"))

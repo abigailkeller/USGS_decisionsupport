@@ -120,6 +120,8 @@ function serveStatic(req, res, pathname) {
 // summary
 function startFitJob(payload) {
   const { catchRows, effortRows } = payload;
+  // true when the catch is aggregated across traps (no trap IDs)
+  const aggregated = payload.aggregated === true;
   if (!Array.isArray(catchRows) || !catchRows.length || !Array.isArray(effortRows) || !effortRows.length) {
     throw new JobError('Both catchRows and effortRows are required and must be non-empty.');
   }
@@ -132,17 +134,29 @@ function startFitJob(payload) {
   return jobsLib.createJob('fit', async (job) => {
     const catchPath = path.join(job.dir, 'catch.csv');
     const effortPath = path.join(job.dir, 'effort.csv');
-    writeCsv(catchPath, ['Date', 'Trap_Type', 'Trap_Number', 'Size_mm'], catchRows);
-    // a 4th column, sent when not every crab was measured, says whether
-    // each trap's crabs were measured (yes/no; see prep_model_data.R)
-    const effortHeader = ['Date', 'Trap_Type', 'Trap_Number'];
-    if (effortRows[0].length >= 4) effortHeader.push('Measured');
-    writeCsv(effortPath, effortHeader, effortRows);
+    let prepScript;
+    if (aggregated) {
+      // catch and effort aggregated across traps (see prep_model_data_agg.R):
+      // catch as date, trap type and size (blank when not measured); effort
+      // as date, trap type and number of traps. build_model_inputs.R then
+      // picks the "_agg" model versions
+      writeCsv(catchPath, ['Date', 'Trap_Type', 'Size_mm'], catchRows);
+      writeCsv(effortPath, ['Date', 'Trap_Type', 'Number_of_traps'], effortRows);
+      prepScript = 'util_code/prep_model_data_agg.R';
+    } else {
+      writeCsv(catchPath, ['Date', 'Trap_Type', 'Trap_Number', 'Size_mm'], catchRows);
+      // a 4th column, sent when not every crab was measured, says whether
+      // each trap's crabs were measured (yes/no; see prep_model_data.R)
+      const effortHeader = ['Date', 'Trap_Type', 'Trap_Number'];
+      if (effortRows[0].length >= 4) effortHeader.push('Measured');
+      writeCsv(effortPath, effortHeader, effortRows);
+      prepScript = 'util_code/prep_model_data.R';
+    }
 
     const modelDataDir = path.join(job.dir, 'model_data');
     job.progress = { phase: 'preparing', message: 'Building model inputs from your catch and effort data...' };
     try {
-      await jobsLib.runR(job, ['util_code/prep_model_data.R', catchPath, effortPath, modelDataDir, EXPORT_DATE_FORMAT, EXPORT_DATE_FORMAT]);
+      await jobsLib.runR(job, [prepScript, catchPath, effortPath, modelDataDir, EXPORT_DATE_FORMAT, EXPORT_DATE_FORMAT]);
     } catch (error) {
       throw new JobError(`Data preparation failed. ${error.message}`);
     }

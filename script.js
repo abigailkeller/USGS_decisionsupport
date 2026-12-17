@@ -2,10 +2,20 @@ const totalSteps = 6;
 let currentStep = 1;
 const uploadedData = { catch: null, effort: null };
 let selectedVisualizationYear = 'all';
+// answer to "Is the catch recorded at the trap level for each removal
+// period, or aggregated across traps?": 'trap', 'aggregated', or null (not
+// answered yet). Aggregated data have no trap IDs: the catch is one row per
+// crab with its date, trap type and size, and the effort is the number of
+// traps of each type set on each date. The server prepares the two
+// differently (prep_model_data.R / prep_model_data_agg.R) and fits the
+// matching model version.
+let recordingLevel = null;
+const isAggregated = () => recordingLevel === 'aggregated';
 // answer to "Are the sizes of all crabs measured in your data set?": true,
-// false, or null (not answered yet). With false, the effort data need a
-// "measured" column (yes/no per trap) and catch sizes may be blank or NA;
-// the server then fits the model version for partly measured data
+// false, or null (not answered yet). With false, catch sizes may be blank or
+// NA; with trap-level data, the effort data also need a "measured" column
+// (yes/no per trap). The server then fits the model version for partly
+// measured data
 let allCrabsMeasured = null;
 const isPartialMeasurement = () => allCrabsMeasured === false;
 const isMissingSize = (value) => {
@@ -61,10 +71,23 @@ function renderPreview(kind, file, rows) {
   if (!preview) { preview = document.createElement('div'); preview.className = 'data-preview'; card.append(preview); }
   let previewHeaders = headers;
   let selectedIndexes = headers.map((_, index) => index);
-  const selectionConfig = {
+  const sizeHelp = isPartialMeasurement() ? { help: 'Carapace width in mm. Leave the size blank or "NA" for crabs that were counted but not measured.' } : {};
+  const trapTypeHelp = 'Indicate whether the trap used to catch the crab is a minnow, fukui, or shrimp trap. All other trap types will be filtered out of the dataset';
+  const selectionConfig = isAggregated() ? {
     catch: [
       { key: 'date', label: 'Date column', pattern: /date|time/i, dateFormat: true },
-      { key: 'size', label: 'Crab size column', pattern: /size|length|carapace/i, ...(isPartialMeasurement() ? { help: 'Carapace width in mm. Leave the size blank or "NA" for crabs that were counted but not measured.' } : {}) },
+      { key: 'size', label: 'Crab size column', pattern: /size|length|carapace/i, ...sizeHelp },
+      { key: 'trap-type', label: 'Trap type column', pattern: /trap.?type|gear.?type|type/i, help: trapTypeHelp },
+    ],
+    effort: [
+      { key: 'date-checked', label: 'Date column', pattern: /date/i, dateFormat: true },
+      { key: 'trap-type', label: 'Trap type column', pattern: /trap.?type|gear.?type|type/i, help: 'Indicate whether the traps are minnow, fukui, or shrimp traps. All other trap types will be filtered out of the dataset' },
+      { key: 'n-traps', label: 'Number of traps column', pattern: /number|traps|count|effort/i, help: 'Number of traps of this type set on this date. If traps were set for different lengths of time, use trap-days (number of traps × days each was set).' },
+    ],
+  } : {
+    catch: [
+      { key: 'date', label: 'Date column', pattern: /date|time/i, dateFormat: true },
+      { key: 'size', label: 'Crab size column', pattern: /size|length|carapace/i, ...sizeHelp },
       { key: 'trap-type', label: 'Trap type column', pattern: /trap.?type|gear.?type|type/i, help: 'Indicate whether the trap used to catch the crab is a minnow, fukui, or shrimp trap. All other trap types will be filtered out of the dataset' },
       { key: 'trap-id', label: 'Trap ID column', pattern: /trap.?id|trap.?number|trap.?no/i, help: 'Unique ID that links the crab to the trap it was caught in' },
     ],
@@ -78,10 +101,10 @@ function renderPreview(kind, file, rows) {
   if (selectionConfig[kind]) {
     const fields = selectionConfig[kind];
     let selection = card.querySelector('.column-selection');
-    // rebuilt when the fields change (answering the measurement question
-    // adds or removes the effort "measured" column), keeping the choices
-    // already made
-    const signature = fields.map((field) => `${field.key}${field.help ? '?' : ''}`).join(',');
+    // rebuilt when the fields change (the answers to the recording-level and
+    // measurement questions change the columns to select), keeping the
+    // choices already made
+    const signature = `${recordingLevel}:${fields.map((field) => `${field.key}${field.help ? '?' : ''}`).join(',')}`;
     const previousSelections = {};
     if (selection && selection.dataset.fields !== signature) {
       selection.querySelectorAll('select').forEach((select) => { previousSelections[select.id] = select.value; });
@@ -191,7 +214,9 @@ function renderPreview(kind, file, rows) {
 
 function allColumnsSelected() {
   if (!uploadedData.catch || !uploadedData.effort) return false;
-  const requiredKeys = { catch: ['date', 'size', 'trap-type', 'trap-id'], effort: ['date-checked', 'trap-type', 'trap-id', ...(isPartialMeasurement() ? ['measured'] : [])] };
+  const requiredKeys = isAggregated()
+    ? { catch: ['date', 'size', 'trap-type'], effort: ['date-checked', 'trap-type', 'n-traps'] }
+    : { catch: ['date', 'size', 'trap-type', 'trap-id'], effort: ['date-checked', 'trap-type', 'trap-id', ...(isPartialMeasurement() ? ['measured'] : [])] };
   return Object.entries(requiredKeys).every(([kind, keys]) => keys.every((key) => selectedColumnIndex(kind, key) !== -1));
 }
 
@@ -309,6 +334,7 @@ function runQualityChecks() {
     results.push({ status: 'error', message: 'Upload both the catch and effort files before running data quality checks.' });
     return results;
   }
+  if (isAggregated()) return runAggregatedQualityChecks();
   const catchCols = {
     date: selectedColumnIndex('catch', 'date'),
     size: selectedColumnIndex('catch', 'size'),
@@ -489,6 +515,133 @@ function runQualityChecks() {
   results.push(duplicateDeployments === 0
     ? { status: 'pass', message: 'No duplicate trap deployments found in the effort data.' }
     : { status: 'warning', message: `${duplicateDeployments} effort row(s) repeat the same trap ID, trap type and date checked.` });
+
+  return results;
+}
+
+// Checks for catch and effort aggregated across traps (no trap IDs): the
+// catch is one row per crab (date, trap type, size) and the effort is the
+// number of traps (or trap-days) of each type on each date. Catch is matched
+// to effort by date and trap type, as prep_model_data_agg.R matches them.
+function runAggregatedQualityChecks() {
+  const results = [];
+  const catchCols = {
+    date: selectedColumnIndex('catch', 'date'),
+    size: selectedColumnIndex('catch', 'size'),
+    trapType: selectedColumnIndex('catch', 'trap-type'),
+  };
+  const effortCols = {
+    date: selectedColumnIndex('effort', 'date-checked'),
+    trapType: selectedColumnIndex('effort', 'trap-type'),
+    nTraps: selectedColumnIndex('effort', 'n-traps'),
+  };
+  const catchLabels = { date: 'catch date', size: 'catch crab size', trapType: 'catch trap type' };
+  const effortLabels = { date: 'effort date', trapType: 'effort trap type', nTraps: 'effort number of traps' };
+  const missingColumns = [
+    ...Object.entries(catchCols).filter(([, index]) => index === -1).map(([key]) => catchLabels[key]),
+    ...Object.entries(effortCols).filter(([, index]) => index === -1).map(([key]) => effortLabels[key]),
+  ];
+  if (missingColumns.length) {
+    results.push({ status: 'error', message: `Select all required columns before running checks. Missing: ${missingColumns.join(', ')}.` });
+    return results;
+  }
+
+  const catchRows = uploadedData.catch.filteredRows || [];
+  const effortRows = uploadedData.effort.filteredRows || [];
+  if (catchRows.length === 0) {
+    results.push({ status: 'error', message: 'No catch rows remain after filtering. Double-check the selected trap type column and date format — if every row was removed, the date format is likely wrong for this file.' });
+    return results;
+  }
+  if (effortRows.length === 0) {
+    results.push({ status: 'error', message: 'No effort rows remain after filtering. Double-check the selected trap type column and date format — if every row was removed, the date format is likely wrong for this file.' });
+    return results;
+  }
+  const isBlank = (value) => !String(value ?? '').trim();
+  const normalizeTrapType = (value) => String(value ?? '').replace(/\s+/g, '').toLowerCase();
+  const partial = isPartialMeasurement();
+  const measuredQuestion = '"Are the sizes of all crabs measured in your data set?"';
+
+  const catchMissing = catchRows.filter((row) => isBlank(row[catchCols.date]) || (!partial && isBlank(row[catchCols.size]))).length;
+  results.push(catchMissing === 0
+    ? { status: 'pass', message: 'No missing values in the required catch columns.' }
+    : { status: 'error', message: `${catchMissing} catch row(s) are missing a date${partial ? '' : ' or size'}.` });
+
+  if (partial) {
+    const unmeasuredCrabs = catchRows.filter((row) => isMissingSize(row[catchCols.size])).length;
+    const badSizes = catchRows.filter((row) => !isMissingSize(row[catchCols.size]) && !Number.isFinite(Number(row[catchCols.size]))).length;
+    if (badSizes > 0) {
+      results.push({ status: 'error', message: `${badSizes} catch row(s) have a crab size that isn't a number. Use "NA" (or leave it blank) for crabs that weren't measured.` });
+    } else if (unmeasuredCrabs === 0) {
+      results.push({ status: 'warning', message: `Every crab in the catch data has a size. If all crabs were measured, answer "Yes" to ${measuredQuestion} instead.` });
+    } else {
+      results.push({ status: 'pass', message: `Every crab size is a number or NA (${unmeasuredCrabs} of ${catchRows.length} crabs have no size). The measured crabs should be a random sample of each date's catch, not chosen by size.` });
+    }
+  } else {
+    const badSizes = catchRows.filter((row) => !isBlank(row[catchCols.size]) && !Number.isFinite(Number(row[catchCols.size]))).length;
+    results.push(badSizes === 0
+      ? { status: 'pass', message: 'Every crab size is a number.' }
+      : { status: 'error', message: `${badSizes} catch row(s) have a crab size that isn't a number (for example "NA"). If some crabs were counted but not measured, answer "No" to ${measuredQuestion}.` });
+  }
+
+  const effortMissing = effortRows.filter((row) => isBlank(row[effortCols.date]) || isBlank(row[effortCols.nTraps])).length;
+  results.push(effortMissing === 0
+    ? { status: 'pass', message: 'No missing values in the required effort columns.' }
+    : { status: 'error', message: `${effortMissing} effort row(s) are missing a date or number of traps.` });
+  const badTraps = effortRows.filter((row) => !isBlank(row[effortCols.nTraps]) && !(Number(row[effortCols.nTraps]) >= 0)).length;
+  results.push(badTraps === 0
+    ? { status: 'pass', message: 'Every number of traps is a number of 0 or more.' }
+    : { status: 'error', message: `${badTraps} effort row(s) have a number of traps that isn't a number of 0 or more.` });
+
+  const catchFormat = selectedDateFormat('catch', 'date');
+  const effortFormat = selectedDateFormat('effort', 'date-checked');
+  if (!catchFormat) {
+    results.push({ status: 'error', message: 'Select a date format for the catch date column.' });
+  } else {
+    const invalid = catchRows.filter((row) => !isBlank(row[catchCols.date]) && !parseDateWithFormat(row[catchCols.date], catchFormat)).length;
+    results.push(invalid === 0
+      ? { status: 'pass', message: 'All catch dates match the selected date format.' }
+      : { status: 'error', message: `${invalid} catch row(s) have a date that does not match the selected format.` });
+  }
+  if (!effortFormat) {
+    results.push({ status: 'error', message: 'Select a date format for the effort date column.' });
+  } else {
+    const invalid = effortRows.filter((row) => !isBlank(row[effortCols.date]) && !parseDateWithFormat(row[effortCols.date], effortFormat)).length;
+    results.push(invalid === 0
+      ? { status: 'pass', message: 'All effort dates match the selected date format.' }
+      : { status: 'error', message: `${invalid} effort row(s) have a date that does not match the selected format.` });
+  }
+
+  // traps set per date and trap type (rows for the same date and type are
+  // added up, as prep_model_data_agg.R adds them up)
+  const dateText = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const key = (date, trapType) => `${dateText(date)} (${normalizeTrapType(trapType)})`;
+  const trapsSet = new Map();
+  const rowsPerKey = new Map();
+  effortRows.forEach((row) => {
+    const date = effortFormat ? parseDateWithFormat(row[effortCols.date], effortFormat) : null;
+    const n = Number(row[effortCols.nTraps]);
+    if (!date || !(n >= 0)) return;
+    const k = key(date, row[effortCols.trapType]);
+    trapsSet.set(k, (trapsSet.get(k) || 0) + n);
+    rowsPerKey.set(k, (rowsPerKey.get(k) || 0) + 1);
+  });
+  const unmatched = new Map();
+  catchRows.forEach((row) => {
+    const date = catchFormat ? parseDateWithFormat(row[catchCols.date], catchFormat) : null;
+    if (!date) return;
+    const k = key(date, row[catchCols.trapType]);
+    if (!(trapsSet.get(k) > 0)) unmatched.set(k, (unmatched.get(k) || 0) + 1);
+  });
+  const nUnmatched = [...unmatched.values()].reduce((a, b) => a + b, 0);
+  const unmatchedList = [...unmatched.keys()];
+  results.push(nUnmatched === 0
+    ? { status: 'pass', message: 'Every crab\'s date and trap type match effort with at least one trap in the effort data.' }
+    : { status: 'warning', message: `${nUnmatched} crab(s) were caught on a date and trap type with no traps in the effort data: ${unmatchedList.slice(0, 10).join(', ')}${unmatchedList.length > 10 ? `, and ${unmatchedList.length - 10} more` : ''}. These crabs will be removed in subsequent analyses.` });
+
+  const repeated = [...rowsPerKey.values()].filter((n) => n > 1).length;
+  results.push(repeated === 0
+    ? { status: 'pass', message: 'Each date and trap type appears once in the effort data.' }
+    : { status: 'warning', message: `${repeated} date and trap type combination(s) appear in more than one effort row. Their numbers of traps will be added together.` });
 
   return results;
 }
@@ -713,6 +866,9 @@ function getAvailableYears() {
 function buildVisualizationData() {
   const catchCols = { date: selectedColumnIndex('catch', 'date'), size: selectedColumnIndex('catch', 'size'), trapType: selectedColumnIndex('catch', 'trap-type') };
   const effortCols = { dateChecked: selectedColumnIndex('effort', 'date-checked'), trapType: selectedColumnIndex('effort', 'trap-type') };
+  // aggregated effort gives the number of traps on each row; trap-level
+  // effort has one row per trap
+  const nTrapsIndex = isAggregated() ? selectedColumnIndex('effort', 'n-traps') : -1;
   const catchFormat = selectedDateFormat('catch', 'date');
   const effortFormat = selectedDateFormat('effort', 'date-checked');
   const catchRows = uploadedData.catch?.filteredRows || [];
@@ -754,7 +910,7 @@ function buildVisualizationData() {
     const trapType = normalizeTrapType(row[effortCols.trapType]);
     const key = `${year}|${jday}|${trapType}`;
     if (!groups.has(key)) groups.set(key, { year, jday, trapType, n: 0 });
-    groups.get(key).n += 1;
+    groups.get(key).n += nTrapsIndex >= 0 ? (Number(row[nTrapsIndex]) || 0) : 1;
   });
   let effortSummary = [...groups.values()].map((g) => ({ ...g, totalCatch: catchCounts.get(`${g.year}|${g.jday}|${g.trapType}`) || 0 }));
 
@@ -1030,28 +1186,40 @@ document.querySelector('#regime-next-button').addEventListener('click', () => {
 document.querySelectorAll('.back-button-control').forEach((button) => button.addEventListener('click', () => goToStep(Number(button.dataset.back))));
 stepLinks.forEach((link) => link.addEventListener('click', () => goToStep(Number(link.dataset.step))));
 
-// The file uploads, data quality checks and confirmation appear once "Are
-// the sizes of all crabs measured in your data set?" is answered. Changing
-// the answer after uploading changes the columns to select and the checks,
-// so the checks and any model run are reset.
+// The questions are answered in order: how the catch is recorded (trap
+// level or aggregated across traps), then whether every crab was measured;
+// the file uploads, data quality checks and confirmation appear once both
+// are answered. Changing an answer after uploading changes the columns to
+// select and the checks, so the checks and any model run are reset.
 function showUploads() {
   ['#dataset-grid', '#quality-check-panel', '#confirm-row'].forEach((selector) => {
     document.querySelector(selector).hidden = false;
   });
 }
+function answersChanged() {
+  resetQualityChecks();
+  resetRegimeEstimation();
+  ['catch', 'effort'].forEach((kind) => {
+    if (uploadedData[kind]) renderPreview(kind, uploadedData[kind].file, uploadedData[kind].rows);
+  });
+}
+document.querySelectorAll('input[name="recording-level"]').forEach((radio) => radio.addEventListener('change', () => {
+  if (!radio.checked) return;
+  const changed = recordingLevel !== null && recordingLevel !== radio.value;
+  recordingLevel = radio.value;
+  document.querySelector('#effort-description').textContent = isAggregated()
+    ? 'How many traps were set? This file should contain one row per date and trap type, with the number of traps set.'
+    : 'How many traps were set? This file should contain one row per trap.';
+  document.querySelector('#measurement-question').hidden = false;
+  if (changed) answersChanged();
+}));
 document.querySelectorAll('input[name="all-measured"]').forEach((radio) => radio.addEventListener('change', () => {
   if (!radio.checked) return;
   const answer = radio.value === 'yes';
   const changed = allCrabsMeasured !== null && allCrabsMeasured !== answer;
   allCrabsMeasured = answer;
   showUploads();
-  if (changed) {
-    resetQualityChecks();
-    resetRegimeEstimation();
-    ['catch', 'effort'].forEach((kind) => {
-      if (uploadedData[kind]) renderPreview(kind, uploadedData[kind].file, uploadedData[kind].rows);
-    });
-  }
+  if (changed) answersChanged();
 }));
 
 document.querySelectorAll('.drop-zone').forEach((zone) => {
@@ -1063,7 +1231,7 @@ document.querySelectorAll('.drop-zone').forEach((zone) => {
   input.addEventListener('change', () => handleFile(kind, input.files[0]));
   ['dragenter', 'dragover'].forEach((name) => zone.addEventListener(name, (event) => { event.preventDefault(); zone.classList.add('is-over'); }));
   ['dragleave', 'drop'].forEach((name) => zone.addEventListener(name, (event) => { event.preventDefault(); zone.classList.remove('is-over'); }));
-  zone.addEventListener('drop', (event) => { if (allCrabsMeasured !== null) handleFile(kind, event.dataTransfer.files[0]); });
+  zone.addEventListener('drop', (event) => { if (recordingLevel !== null && allCrabsMeasured !== null) handleFile(kind, event.dataTransfer.files[0]); });
 });
 
 function formatDateForExport(date) {
@@ -1071,6 +1239,7 @@ function formatDateForExport(date) {
 }
 
 function buildModelExportRows() {
+  if (isAggregated()) return buildAggregatedExportRows();
   const catchCols = { date: selectedColumnIndex('catch', 'date'), size: selectedColumnIndex('catch', 'size'), trapType: selectedColumnIndex('catch', 'trap-type'), trapId: selectedColumnIndex('catch', 'trap-id') };
   const effortCols = { dateChecked: selectedColumnIndex('effort', 'date-checked'), trapType: selectedColumnIndex('effort', 'trap-type'), trapId: selectedColumnIndex('effort', 'trap-id') };
   const catchFormat = selectedDateFormat('catch', 'date');
@@ -1098,6 +1267,35 @@ function buildModelExportRows() {
     const out = [formatDateForExport(date), row[effortCols.trapType], row[effortCols.trapId]];
     if (partial) out.push(normalizeMeasured(row[measuredIndex]));
     return out;
+  }).filter(Boolean);
+
+  return { catchRows, effortRows };
+}
+
+// aggregated data (see prep_model_data_agg.R): catch as date, trap type and
+// size (blank when not measured); effort as date, trap type and number of
+// traps
+function buildAggregatedExportRows() {
+  const catchCols = { date: selectedColumnIndex('catch', 'date'), size: selectedColumnIndex('catch', 'size'), trapType: selectedColumnIndex('catch', 'trap-type') };
+  const effortCols = { date: selectedColumnIndex('effort', 'date-checked'), trapType: selectedColumnIndex('effort', 'trap-type'), nTraps: selectedColumnIndex('effort', 'n-traps') };
+  const catchFormat = selectedDateFormat('catch', 'date');
+  const effortFormat = selectedDateFormat('effort', 'date-checked');
+  const partial = isPartialMeasurement();
+
+  const catchRows = (uploadedData.catch?.filteredRows || []).map((row) => {
+    const date = catchFormat ? parseDateWithFormat(row[catchCols.date], catchFormat) : null;
+    if (!date) return null;
+    if (partial && isMissingSize(row[catchCols.size])) return [formatDateForExport(date), row[catchCols.trapType], ''];
+    const size = Number(row[catchCols.size]);
+    if (!Number.isFinite(size)) return null;
+    return [formatDateForExport(date), row[catchCols.trapType], size];
+  }).filter(Boolean);
+
+  const effortRows = (uploadedData.effort?.filteredRows || []).map((row) => {
+    const date = effortFormat ? parseDateWithFormat(row[effortCols.date], effortFormat) : null;
+    const n = Number(row[effortCols.nTraps]);
+    if (!date || !(n >= 0)) return null;
+    return [formatDateForExport(date), row[effortCols.trapType], n];
   }).filter(Boolean);
 
   return { catchRows, effortRows };
@@ -1303,7 +1501,7 @@ document.querySelector('#regime-run-button').addEventListener('click', (event) =
   }
 
   const PHASE_LABELS = { preparing: 'Preparing data', compiling: 'Building and compiling the model', sampling: 'Sampling', saving: 'Saving results' };
-  runJob('fit', { catchRows, effortRows }, (status) => showJobProgress(status, { bar, title, copy }, PHASE_LABELS))
+  runJob('fit', { catchRows, effortRows, aggregated: isAggregated() }, (status) => showJobProgress(status, { bar, title, copy }, PHASE_LABELS))
     .then((result) => {
       userData.fit = result;
       ring.classList.add('is-done');
