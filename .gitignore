@@ -3,3 +3,5 @@
 .RData
 .Ruserdata
 node_modules/
+sample_data/Elk_River_catch.csv
+sample_data/Elk_River_effort.csv

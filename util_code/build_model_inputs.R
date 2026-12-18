@@ -195,9 +195,15 @@ build_model_inputs <- function(data_dir) {
     nosize_year <- colSums(C_T_nosize)
     catch_year <- catch_year * (measured_year + nosize_year) / pmax(measured_year, 1)
   }
+  # the capture probability is floored at 0.01 so that a few crabs in size
+  # classes the traps almost never catch (e.g. 3 crabs under 10 mm) can't
+  # push the starting abundance to millions; the result is capped below the
+  # abundance priors' upper bound (lambda_max, 1,000,000 in the model code)
+  # so the starting values are always possible under the priors
+  lambda_max <- 1e6
   lambda_floor <- sapply(seq_len(n_year), function(yy) {
-    needed <- catch_year[yy, ] / pmax(p_year[, yy], 1e-6)
-    sum(needed, na.rm = TRUE) * 3
+    needed <- catch_year[yy, ] / pmax(p_year[, yy], 0.01)
+    min(sum(needed, na.rm = TRUE) * 3, 0.5 * lambda_max)
   })
 
   # Which model to fit:
@@ -358,7 +364,8 @@ build_model_inputs <- function(data_dir) {
     )
     if (multiyear) {
       out$mu_lambda <- mean(out$lambda_R)
-      out$log_sigma_lambda <- log(max(sd(out$lambda_R), 1000))
+      # kept inside its prior, dunif(0, 13.8)
+      out$log_sigma_lambda <- min(log(max(sd(out$lambda_R), 1000)), 13)
       # adults are only estimated in the first year of each block of
       # consecutive years; later years are projected through overwinter
       # survival

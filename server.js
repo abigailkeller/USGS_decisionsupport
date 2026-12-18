@@ -125,8 +125,9 @@ function startFitJob(payload) {
   if (!Array.isArray(catchRows) || !catchRows.length || !Array.isArray(effortRows) || !effortRows.length) {
     throw new JobError('Both catchRows and effortRows are required and must be non-empty.');
   }
-  // 'auto' lets run_model.R pick by number of years (20,000 multi-year,
-  // 5,000 single year)
+  // 'auto' lets run_model.R sample until the fit has converged (at least
+  // 20,000 iterations for multiple years, 10,000 for one; at most 300,000;
+  // see util_code/convergence.R)
   const iter = Number.isFinite(payload.iter) ? Math.max(1, Math.round(payload.iter)) : 'auto';
   const thin = Number.isFinite(payload.thin) ? Math.max(1, Math.round(payload.thin)) : 10;
   const nchains = 4;
@@ -184,9 +185,15 @@ function startFitJob(payload) {
       { name: 'posterior_summary.csv', data: Buffer.from(summaryCsv) },
       { name: 'README.txt', data: fs.readFileSync(README_PATHS[modelType] || README_PATHS.multiyear) },
     ]);
+    // whether the fit converged (written by run_model.R next to the samples)
+    let convergence = null;
+    try {
+      convergence = JSON.parse(fs.readFileSync(posteriorPath.replace(/\.rds$/, '_convergence.json'), 'utf8'));
+    } catch (error) { /* older run without it */ }
     return {
       fitId: job.id,
       modelType,
+      convergence,
       modelData: jobsLib.readFilesBase64(modelDataDir),
       posterior: fs.readFileSync(posteriorPath).toString('base64'),
       posteriorSummaryCsv: summaryCsv,

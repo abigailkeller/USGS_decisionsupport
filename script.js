@@ -1474,6 +1474,7 @@ document.querySelector('#regime-run-button').addEventListener('click', (event) =
   const errorEl = document.querySelector('#regime-run-error');
 
   errorEl.hidden = true;
+  document.querySelector('#regime-convergence-note').hidden = true;
   document.querySelector('#regime-download-button').hidden = true;
   document.querySelector('#analyze-card').hidden = true;
   document.querySelector('#analyze-controls').hidden = true;
@@ -1508,6 +1509,7 @@ document.querySelector('#regime-run-button').addEventListener('click', (event) =
       title.textContent = 'Model run complete';
       copy.textContent = 'Posterior samples are ready.';
       bar.style.width = '100%';
+      showConvergence(result.convergence);
       const download = document.querySelector('#regime-download-button');
       setZipDownload(download, result.posteriorSummaryZip, 'posterior_summary.zip');
       download.hidden = false;
@@ -1520,6 +1522,28 @@ document.querySelector('#regime-run-button').addEventListener('click', (event) =
     })
     .finally(() => { button.disabled = false; });
 });
+
+// says whether the fit converged (from run_model.R; see
+// util_code/convergence.R). An older result without it shows nothing.
+function showConvergence(convergence) {
+  const note = document.querySelector('#regime-convergence-note');
+  if (!convergence || typeof convergence.converged !== 'boolean') {
+    note.hidden = true;
+    return;
+  }
+  const iterations = Number(convergence.iterations).toLocaleString();
+  const rhat = Number(convergence.max_rhat).toFixed(3);
+  const ess = Math.round(Number(convergence.min_ess)).toLocaleString();
+  const thresholds = `R-hat below ${convergence.rhat_threshold} and an effective sample size of at least ${convergence.ess_threshold}`;
+  if (convergence.converged) {
+    note.textContent = `The model converged after ${iterations} iterations: every estimate has ${thresholds} (largest R-hat ${rhat}, smallest effective sample size ${ess}).`;
+    note.classList.remove('is-warning');
+  } else {
+    note.textContent = `Warning: the model did not converge within ${iterations} iterations, so its estimates may not be reliable. ${convergence.n_not_converged} estimate(s) don't yet have ${thresholds} (largest R-hat ${rhat}, for ${convergence.max_rhat_param}; smallest effective sample size ${ess}, for ${convergence.min_ess_param}). This often means the data can't separate some of the model's quantities, for example when sampling is sparse within a season.`;
+    note.classList.add('is-warning');
+  }
+  note.hidden = false;
+}
 
 let analyzeData = null;
 

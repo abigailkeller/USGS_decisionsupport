@@ -33,3 +33,13 @@ Rows included:
 Year indices (y) count only the years present in your uploaded data, in
 order (e.g. for 2011, 2013 and 2015: 2011 = year 1, 2013 = year 2, 2015 =
 year 3).
+
+How long the model was run
+--------------------------
+The model is sampled with 4 MCMC chains, checking every 10,000 iterations
+whether it has converged: every estimate must have a split R-hat below 1.05
+(the chains, and the two halves of each chain, agree) and an effective
+sample size of at least 400. Sampling stops at the first check that passes,
+or after 300,000 iterations. The first half of each chain is discarded as
+burn-in. The app says whether the run converged; if it did not, treat the
+estimates with caution.

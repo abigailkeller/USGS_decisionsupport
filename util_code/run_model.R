@@ -8,11 +8,13 @@ source("util_code/build_model_inputs.R")
 source("util_code/analyze_helpers.R")
 source("util_code/sim_functions.R")
 source("util_code/progress.R")
+source("util_code/convergence.R")
 
 # command-line args: <data_dir> <output_path> <progress_path> <iter> <thin> <nchains>
 # falls back to the original standalone defaults when run with no args;
-# <iter> may be "auto" (or omitted) to use 20,000 iterations for multiple
-# years of data and 5,000 for a single year
+# <iter> may be "auto" (or omitted) to sample until the fit has converged
+# (see convergence.R), after at least 20,000 iterations for multiple years of
+# data or 10,000 for a single year; a number runs exactly that many
 args <- commandArgs(trailingOnly = TRUE)
 data_dir <- if (length(args) >= 1) args[1] else "data/model_data"
 output_path <- if (length(args) >= 2) args[2] else "data/posterior_samples/twopulse.rds"
@@ -27,7 +29,10 @@ write_progress <- make_progress_writer(progress_path)
 run_model <- function() {
 
 model_inputs <- build_model_inputs(data_dir)
-if (is.na(iter)) iter <<- if (model_inputs$multiyear) 20000 else 5000
+adaptive <- is.na(iter)
+# with "auto", the fewest iterations before the first convergence check
+min_iter <- if (model_inputs$multiyear) 20000 else CHECK_EVERY
+if (adaptive) iter <<- MAX_ITER
 
 write_progress("preparing", 0, iter, "Loading prepared model data...")
 
@@ -86,6 +91,19 @@ invisible(clusterEvalQ(cl, {
                          constants = constants,
                          inits = inits())
 
+  # stop if the starting values are impossible under the model (e.g. an
+  # abundance outside its prior, or fewer crabs than were caught): the
+  # samplers can't recover from that, and the fit would silently be wrong
+  init_logprob <- myModel$calculate()
+  if (!is.finite(init_logprob)) {
+    bad <- myModel$getNodeNames(stochOnly = TRUE)
+    bad_lp <- sapply(bad, function(n) myModel$getLogProb(n))
+    bad <- bad[!is.finite(bad_lp)]
+    stop("The model's starting values are impossible for this data ",
+         "(log-probability ", init_logprob, "), so the fit can't run. ",
+         "First problem nodes: ", paste(head(bad, 5), collapse = ", "))
+  }
+
 
   # build the MCMC
   mcmcConf_myModel <- configureMCMC(
@@ -120,16 +138,40 @@ invisible(clusterEvalQ(cl, {
   NULL
 }))
 
-# ---- run the MCMC in chunks, checkpointing progress after each one ----
+# ---- run the MCMC in chunks, checking convergence after each one ----
 # nimble's MCMC$run() accumulates samples across repeated calls as long as
-# reset = FALSE after the first call, so this produces the same `iter` total
-# samples as a single run(iter) call would, just with progress visibility.
-n_chunks <- max(1, min(20, iter))
-chunk_size <- ceiling(iter / n_chunks)
+# reset = FALSE after the first call, so running in chunks gives the same
+# samples as one long run. With iter "auto", sampling continues in chunks of
+# CHECK_EVERY iterations until the fit has converged (see convergence.R:
+# split R-hat < RHAT_MAX and ESS >= ESS_MIN for every monitored quantity,
+# using the second half of the samples), after at least min_iter and at most
+# MAX_ITER iterations. A fixed iter runs exactly that many iterations.
+fmt <- function(n) format(n, big.mark = ",", scientific = FALSE, trim = TRUE)
+collect_samples <- function() {
+  clusterEvalQ(cl, as.matrix(cmodel_mcmc$mvSamples))
+}
+# nimble records whole variables, so eps_y and z_y also hold placeholder
+# zeros for winters that aren't modelled (before a gap in the years); drop
+# those columns so they don't appear as estimates or get checked
+drop_unmodelled <- function(chains) {
+  if (!multiyear) return(chains)
+  winter_cols <- grep("^(eps_y|z_y)\\[", colnames(chains[[1]]), value = TRUE)
+  unmodelled <- winter_cols[!as.integer(gsub("\\D", "", winter_cols)) %in% winter_year]
+  lapply(chains, function(chain) chain[, !colnames(chain) %in% unmodelled,
+                                       drop = FALSE])
+}
+
+max_iter <- if (adaptive) MAX_ITER else iter
+chunk_size <- if (adaptive) CHECK_EVERY else ceiling(iter / max(1, min(20, iter)))
 completed <- 0
-write_progress("sampling", 0, iter, "Starting MCMC sampling...")
-while (completed < iter) {
-  this_chunk <- min(chunk_size, iter - completed)
+convergence <- NULL
+write_progress("sampling", 0, max_iter,
+               if (adaptive) sprintf(paste0("Starting MCMC sampling. It stops once the ",
+                                            "model has converged (at most %s iterations)."),
+                                     fmt(max_iter))
+               else "Starting MCMC sampling...")
+while (completed < max_iter) {
+  this_chunk <- min(chunk_size, max_iter - completed)
   is_first_chunk <- completed == 0
   clusterExport(cl, c("this_chunk", "thin", "is_first_chunk"),
                envir = environment())
@@ -138,34 +180,51 @@ while (completed < iter) {
     NULL
   }))
   completed <- completed + this_chunk
-  write_progress("sampling", completed, iter,
-                 sprintf("Sampling: %d of %d iterations", completed, iter))
+  if (!adaptive) {
+    write_progress("sampling", completed, max_iter,
+                   sprintf("Sampling: %s of %s iterations", fmt(completed), fmt(max_iter)))
+    next
+  }
+  if (completed < min_iter) {
+    write_progress("sampling", completed, max_iter,
+                   sprintf("Sampling: %s iterations so far", fmt(completed)))
+    next
+  }
+  convergence <- check_convergence(drop_unmodelled(collect_samples()), completed)
+  if (convergence$converged) break
+  write_progress("sampling", completed, max_iter,
+                 sprintf(paste0("Sampling: %s iterations so far. Not converged yet ",
+                                "(largest R-hat %.3f, smallest effective sample size %.0f); ",
+                                "continuing, up to %s iterations."),
+                         fmt(completed), convergence$max_rhat, convergence$min_ess,
+                         fmt(max_iter)))
 }
 
-write_progress("saving", iter, iter, "Collecting posterior samples...")
+write_progress("saving", completed, completed, "Collecting posterior samples...")
 
-out <- clusterEvalQ(cl, as.mcmc(as.matrix(cmodel_mcmc$mvSamples)))
-
-# discard burn-in
-n_keep <- nrow(out[[1]])
-burnin <- floor(n_keep * 0.4)
-out_sub <- lapply(out, function(chain) chain[(burnin + 1):n_keep, ,
-                                             drop = FALSE])
-
-# nimble records whole variables, so eps_y and z_y also hold placeholder
-# zeros for winters that aren't modelled (before a gap in the years); drop
-# those columns so they don't appear as estimates
-if (multiyear) {
-  winter_cols <- grep("^(eps_y|z_y)\\[", colnames(out_sub[[1]]), value = TRUE)
-  unmodelled <- winter_cols[!as.integer(gsub("\\D", "", winter_cols)) %in% winter_year]
-  out_sub <- lapply(out_sub, function(chain) chain[, !colnames(chain) %in% unmodelled,
-                                                   drop = FALSE])
+out <- drop_unmodelled(collect_samples())
+# a fixed-length run is checked once at the end, so its result can still
+# report whether it converged
+if (is.null(convergence) || convergence$iterations != completed) {
+  convergence <- check_convergence(out, completed)
 }
 
-# save samples
+# discard burn-in: the first half, matching the convergence check
+out_sub <- lapply(second_half(out), as.mcmc)
+
+# save samples, and whether the fit converged (read by server.js to tell the
+# user, next to the samples: <output>_convergence.json)
 saveRDS(out_sub, output_path)
+writeLines(jsonlite::toJSON(convergence, auto_unbox = TRUE, na = "null", digits = NA),
+           sub("\\.rds$", "_convergence.json", output_path))
 
-write_progress("done", iter, iter, "MCMC run complete.", done = TRUE)
+write_progress("done", completed, completed,
+               if (convergence$converged)
+                 sprintf("MCMC run complete: converged after %s iterations.", fmt(completed))
+               else
+                 sprintf("MCMC run complete, but it did not converge within %s iterations.",
+                         fmt(completed)),
+               done = TRUE)
 
 # ---- optional reuse: fulfill one "analyze results" request in-process ----
 # nimble does not cache compiled model code across separate R processes (a

@@ -1,0 +1,372 @@
+starting worker pid=147574 on localhost:11629 at 03:25:39.568
+starting worker pid=147577 on localhost:11629 at 03:25:39.569
+starting worker pid=147576 on localhost:11629 at 03:25:39.569
+starting worker pid=147575 on localhost:11629 at 03:25:39.577
+nimble version 1.4.3 is loaded.
+For more information on NIMBLE and a User Manual,
+please visit https://R-nimble.org.
+
+Attaching package: ‘nimble’
+
+The following object is masked from ‘package:stats’:
+
+    simulate
+
+The following object is masked from ‘package:base’:
+
+    declare
+
+Loading required package: Matrix
+nimble version 1.4.3 is loaded.
+For more information on NIMBLE and a User Manual,
+please visit https://R-nimble.org.
+
+Attaching package: ‘nimble’
+
+The following object is masked from ‘package:stats’:
+
+    simulate
+
+The following object is masked from ‘package:base’:
+
+    declare
+
+Loading required package: Matrix
+nimble version 1.4.3 is loaded.
+For more information on NIMBLE and a User Manual,
+please visit https://R-nimble.org.
+
+Attaching package: ‘nimble’
+
+The following object is masked from ‘package:stats’:
+
+    simulate
+
+The following object is masked from ‘package:base’:
+
+    declare
+
+nimble version 1.4.3 is loaded.
+For more information on NIMBLE and a User Manual,
+please visit https://R-nimble.org.
+
+Attaching package: ‘nimble’
+
+The following object is masked from ‘package:stats’:
+
+    simulate
+
+The following object is masked from ‘package:base’:
+
+    declare
+
+Loading required package: Matrix
+Loading required package: Matrix
+
+Attaching package: ‘Matrix’
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+
+Attaching package: ‘expm’
+
+The following object is masked from ‘package:Matrix’:
+
+    expm
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+
+Attaching package: ‘Matrix’
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+
+Attaching package: ‘expm’
+
+The following object is masked from ‘package:Matrix’:
+
+    expm
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+
+Attaching package: ‘Matrix’
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+
+Attaching package: ‘expm’
+
+The following object is masked from ‘package:Matrix’:
+
+    expm
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+
+Attaching package: ‘Matrix’
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+
+Attaching package: ‘expm’
+
+The following object is masked from ‘package:Matrix’:
+
+    expm
+
+The following object is masked from ‘package:nimble’:
+
+    expm
+
+Defining model
+  [Note] 'totalo' is provided in 'constants' but not used in the model code and is being ignored.
+Defining model
+  [Note] 'totalo' is provided in 'constants' but not used in the model code and is being ignored.
+Defining model
+  [Note] 'totalo' is provided in 'constants' but not used in the model code and is being ignored.
+  [Note] Registering 'ddirchmulti_grouped' as a distribution based on its use in BUGS code. If you make changes to the nimbleFunctions for the distribution, you must call 'deregisterDistributions' before using the distribution in BUGS code for those changes to take effect.
+Defining model
+  [Note] 'totalo' is provided in 'constants' but not used in the model code and is being ignored.
+  [Note] Registering 'ddirchmulti_grouped' as a distribution based on its use in BUGS code. If you make changes to the nimbleFunctions for the distribution, you must call 'deregisterDistributions' before using the distribution in BUGS code for those changes to take effect.
+  [Note] Registering 'ddirchmulti_grouped' as a distribution based on its use in BUGS code. If you make changes to the nimbleFunctions for the distribution, you must call 'deregisterDistributions' before using the distribution in BUGS code for those changes to take effect.
+  [Note] Registering 'ddirchmulti_grouped' as a distribution based on its use in BUGS code. If you make changes to the nimbleFunctions for the distribution, you must call 'deregisterDistributions' before using the distribution in BUGS code for those changes to take effect.
+Building model
+Building model
+Building model
+Building model
+Setting data and initial values
+Running calculate on model
+  [Note] Any error reports that follow may simply reflect missing values in model variables.
+Setting data and initial values
+Setting data and initial values
+Setting data and initial values
+Running calculate on model
+  [Note] Any error reports that follow may simply reflect missing values in model variables.
+Running calculate on model
+  [Note] Any error reports that follow may simply reflect missing values in model variables.
+Running calculate on model
+  [Note] Any error reports that follow may simply reflect missing values in model variables.
+Checking model sizes and dimensions
+  [Warning] Possible size/dimension mismatch amongst vectors and matrices in BUGS expression: 'C_hist[t, y, k, 1:8, 1:4] ~ ddirchmulti_grouped(alpha = alpha_D[t, y, 1:8, k], n_traps = grp_n[t, y, 1:8], size = C_T[t, y, k], max_count = 4, lower_ = -Inf, upper_ = Inf)'. Ignore this warning if the user-provided distribution has multivariate parameters with distinct sizes or if size of variable differs from sizes of parameters.
+  [Note] This model is not fully initialized. This is not an error.
+         To see which variables are not initialized, use model$initializeInfo().
+         For more information on model initialization, see help(modelInitialization).
+Checking model sizes and dimensions
+Checking model sizes and dimensions
+  [Warning] Possible size/dimension mismatch amongst vectors and matrices in BUGS expression: 'C_hist[t, y, k, 1:8, 1:4] ~ ddirchmulti_grouped(alpha = alpha_D[t, y, 1:8, k], n_traps = grp_n[t, y, 1:8], size = C_T[t, y, k], max_count = 4, lower_ = -Inf, upper_ = Inf)'. Ignore this warning if the user-provided distribution has multivariate parameters with distinct sizes or if size of variable differs from sizes of parameters.
+  [Warning] Possible size/dimension mismatch amongst vectors and matrices in BUGS expression: 'C_hist[t, y, k, 1:8, 1:4] ~ ddirchmulti_grouped(alpha = alpha_D[t, y, 1:8, k], n_traps = grp_n[t, y, 1:8], size = C_T[t, y, k], max_count = 4, lower_ = -Inf, upper_ = Inf)'. Ignore this warning if the user-provided distribution has multivariate parameters with distinct sizes or if size of variable differs from sizes of parameters.
+===== Monitors =====
+thin = 1: A, alpha, b_o, beta, d0, ds, eps_y, gk, growth_ranef, h_F_0, h_F_k, h_F_max, h_M_A, h_M_max, h_M_sigma, h_S_0, h_S_k, h_S_max, lambda_A, lambda_R, log_mu_A, mu_eps, mu_lambda, mu_R, N_overwinter, ro_dir, sigma_A, sigma_G, sigma_lambda, sigma_o, sigma_R, sigma_u, sigma_w, xinf, z_y
+===== Samplers =====
+slice sampler (66)
+  - N_overwinter[]  (66 elements)
+RW sampler (51)
+  - z_y[]  (3 elements)
+  - gk
+  - A
+  - ds
+  - d0
+  - sigma_w
+  - sigma_u
+  - xinf
+  - sigma_G
+  - h_M_max
+  - h_M_A
+  - h_M_sigma
+  - h_F_max
+  - h_F_k
+  - h_F_0
+  - h_S_max
+  - h_S_k
+  - h_S_0
+  - beta
+  - alpha
+  - mu_eps
+  - b_o
+  - sigma_o
+  - ro_dir
+  - log_mu_A
+  - sigma_A
+  - mu_R
+  - sigma_R
+  - mu_lambda
+  - sigma_lambda
+  - lambda_A
+  - growth_ranef[]  (14 elements)
+  - lambda_R[]  (4 elements)
+Checking model sizes and dimensions
+  [Note] This model is not fully initialized. This is not an error.
+         To see which variables are not initialized, use model$initializeInfo().
+         For more information on model initialization, see help(modelInitialization).
+  [Note] This model is not fully initialized. This is not an error.
+         To see which variables are not initialized, use model$initializeInfo().
+         For more information on model initialization, see help(modelInitialization).
+  [Warning] Possible size/dimension mismatch amongst vectors and matrices in BUGS expression: 'C_hist[t, y, k, 1:8, 1:4] ~ ddirchmulti_grouped(alpha = alpha_D[t, y, 1:8, k], n_traps = grp_n[t, y, 1:8], size = C_T[t, y, k], max_count = 4, lower_ = -Inf, upper_ = Inf)'. Ignore this warning if the user-provided distribution has multivariate parameters with distinct sizes or if size of variable differs from sizes of parameters.
+  [Note] This model is not fully initialized. This is not an error.
+         To see which variables are not initialized, use model$initializeInfo().
+         For more information on model initialization, see help(modelInitialization).
+===== Monitors =====
+thin = 1: A, alpha, b_o, beta, d0, ds, eps_y, gk, growth_ranef, h_F_0, h_F_k, h_F_max, h_M_A, h_M_max, h_M_sigma, h_S_0, h_S_k, h_S_max, lambda_A, lambda_R, log_mu_A, mu_eps, mu_lambda, mu_R, N_overwinter, ro_dir, sigma_A, sigma_G, sigma_lambda, sigma_o, sigma_R, sigma_u, sigma_w, xinf, z_y
+===== Samplers =====
+slice sampler (66)
+  - N_overwinter[]  (66 elements)
+RW sampler (51)
+  - z_y[]  (3 elements)
+  - gk
+  - A
+  - ds
+  - d0
+  - sigma_w
+  - sigma_u
+  - xinf
+  - sigma_G
+  - h_M_max
+  - h_M_A
+  - h_M_sigma
+  - h_F_max
+  - h_F_k
+  - h_F_0
+  - h_S_max
+  - h_S_k
+  - h_S_0
+  - beta
+  - alpha
+  - mu_eps
+  - b_o
+  - sigma_o
+  - ro_dir
+  - log_mu_A
+  - sigma_A
+  - mu_R
+  - sigma_R
+  - mu_lambda
+  - sigma_lambda
+  - lambda_A
+  - growth_ranef[]  (14 elements)
+  - lambda_R[]  (4 elements)
+===== Monitors =====
+thin = 1: A, alpha, b_o, beta, d0, ds, eps_y, gk, growth_ranef, h_F_0, h_F_k, h_F_max, h_M_A, h_M_max, h_M_sigma, h_S_0, h_S_k, h_S_max, lambda_A, lambda_R, log_mu_A, mu_eps, mu_lambda, mu_R, N_overwinter, ro_dir, sigma_A, sigma_G, sigma_lambda, sigma_o, sigma_R, sigma_u, sigma_w, xinf, z_y
+===== Samplers =====
+slice sampler (66)
+  - N_overwinter[]  (66 elements)
+RW sampler (51)
+  - z_y[]  (3 elements)
+  - gk
+  - A
+  - ds
+  - d0
+  - sigma_w
+  - sigma_u
+  - xinf
+  - sigma_G
+  - h_M_max
+  - h_M_A
+  - h_M_sigma
+  - h_F_max
+  - h_F_k
+  - h_F_0
+  - h_S_max
+  - h_S_k
+  - h_S_0
+  - beta
+  - alpha
+  - mu_eps
+  - b_o
+  - sigma_o
+  - ro_dir
+  - log_mu_A
+  - sigma_A
+  - mu_R
+  - sigma_R
+  - mu_lambda
+  - sigma_lambda
+  - lambda_A
+  - growth_ranef[]  (14 elements)
+  - lambda_R[]  (4 elements)
+===== Monitors =====
+thin = 1: A, alpha, b_o, beta, d0, ds, eps_y, gk, growth_ranef, h_F_0, h_F_k, h_F_max, h_M_A, h_M_max, h_M_sigma, h_S_0, h_S_k, h_S_max, lambda_A, lambda_R, log_mu_A, mu_eps, mu_lambda, mu_R, N_overwinter, ro_dir, sigma_A, sigma_G, sigma_lambda, sigma_o, sigma_R, sigma_u, sigma_w, xinf, z_y
+===== Samplers =====
+slice sampler (66)
+  - N_overwinter[]  (66 elements)
+RW sampler (51)
+  - z_y[]  (3 elements)
+  - gk
+  - A
+  - ds
+  - d0
+  - sigma_w
+  - sigma_u
+  - xinf
+  - sigma_G
+  - h_M_max
+  - h_M_A
+  - h_M_sigma
+  - h_F_max
+  - h_F_k
+  - h_F_0
+  - h_S_max
+  - h_S_k
+  - h_S_0
+  - beta
+  - alpha
+  - mu_eps
+  - b_o
+  - sigma_o
+  - ro_dir
+  - log_mu_A
+  - sigma_A
+  - mu_R
+  - sigma_R
+  - mu_lambda
+  - sigma_lambda
+  - lambda_A
+  - growth_ranef[]  (14 elements)
+  - lambda_R[]  (4 elements)
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+Compiling
+  [Note] This may take a minute.
+  [Note] Use 'showCompilerOutput = TRUE' to see C++ compilation details.
+|-------------|-------------|-------------|-------------|
+||-------------|-------------|-------------|-------------|
+||-------------|-------------|-------------|-------------|
+||-------------|-------------|-------------|-------------|
+|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+-|
+--|
+-|

@@ -62,8 +62,8 @@ model_code <- nimbleCode({
     R_2[y, 1:n_size] <- (1 - prop_1) * R[y, 1:n_size]
     
     ## annual abundance of recruits and adults
-    lambda_R[y] ~ dunif(0, 100000)
-    lambda_A[y] ~ dunif(0, 100000)
+    lambda_R[y] ~ dunif(0, 1000000)
+    lambda_A[y] ~ dunif(0, 1000000)
     
     # adult size at the start of the season (lognormal mean and sd)
     # (estimated; priors from the earlier IPM fit)
@@ -71,9 +71,9 @@ model_code <- nimbleCode({
     sigma_A[y] ~ dunif(0.1, 1)
     
     # maximum catch rates (minnow, fukui, shrimp)
-    h_M_max[y] ~ dnorm(0.0003912, sd = 0.0000617)
-    h_F_max[y] ~ dnorm(0.0001784, sd = 0.000015)
-    h_S_max[y] ~ dnorm(0.003937, sd = 0.0004)
+    h_M_max[y] ~ T(dnorm(0.0003912, sd = 0.0000617), 0, )
+    h_F_max[y] ~ T(dnorm(0.0001784, sd = 0.000015), 0, )
+    h_S_max[y] ~ T(dnorm(0.003937, sd = 0.0004), 0, )
   }
 
   # project to new year with seasonal growth

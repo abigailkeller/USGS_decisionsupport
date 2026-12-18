@@ -50,3 +50,13 @@ Year indices (y) correspond to the years present in your uploaded data, in
 the order they were processed (year 1 = earliest year). If there are gaps
 between years (e.g. 2011 and 2013-2016), the indices count only the years
 present (2011 = year 1, 2013 = year 2, and so on).
+
+How long the model was run
+--------------------------
+The model is sampled with 4 MCMC chains, checking every 10,000 iterations
+whether it has converged: every estimate must have a split R-hat below 1.05
+(the chains, and the two halves of each chain, agree) and an effective
+sample size of at least 400. Sampling stops at the first check that passes,
+or after 300,000 iterations. The first half of each chain is discarded as
+burn-in. The app says whether the run converged; if it did not, treat the
+estimates with caution.

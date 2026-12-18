@@ -64,8 +64,8 @@ model_code <- nimbleCode({
       N[n_occ, 1:n_size]
   
   ## annual abundance of recruits and adults
-  lambda_R ~ dunif(0, 100000)
-  lambda_A ~ dunif(0, 100000)
+  lambda_R ~ dunif(0, 1000000)
+  lambda_A ~ dunif(0, 1000000)
   
   # spread recruits between pulses
   R_1[1:n_size] <- prop_1 * R[1:n_size]
@@ -146,21 +146,21 @@ model_code <- nimbleCode({
   ##
   
   # minnow max. hazard rate
-  h_M_max ~ dnorm(0.0003912, sd = 0.0000617)
+  h_M_max ~ T(dnorm(0.0003912, sd = 0.0000617), 0, )
   #h_M_max <- 0.0003912
   # minnow max. size of capture
   h_M_A <- 45.12
   # minnow sigma of gaussian size selectivity curve
   h_M_sigma <- 6.449
   # fukui max. hazard rate
-  h_F_max ~ dnorm(0.0001784, sd = 0.000015)
+  h_F_max ~ T(dnorm(0.0001784, sd = 0.000015), 0, )
   #h_F_max <- 0.0001784
   # fukui k of logistic size selectivity curve
   h_F_k <- 0.4977
   # fukui midpoint of logistic size selectivity curve
   h_F_0 <- 35.34
   # shrimp max. hazard rate
-  h_S_max ~ dnorm(0.003937, sd = 0.0004)
+  h_S_max ~ T(dnorm(0.003937, sd = 0.0004), 0, )
   #h_S_max <- 0.003937
   # shrimp k of logistic size selectivity curve
   h_S_k <- 0.3437
