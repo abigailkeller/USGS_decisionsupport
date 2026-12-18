@@ -23,6 +23,18 @@ const isMissingSize = (value) => {
   return text === '' || text.toUpperCase() === 'NA';
 };
 const normalizeMeasured = (value) => String(value ?? '').trim().toLowerCase();
+// answer to "Does each row in your effort data correspond to one trap-day or
+// multiple trap-days?": 'single', 'multiple', or null (not answered yet).
+// With 'multiple', each effort row has a date set and a date retrieved: the
+// trap soaked for (date retrieved - date set) days, and a crab belongs to the
+// effort row whose set-to-retrieved range (inclusive) contains its date. With
+// 'single', each row has one date and a soak of 1 day. See
+// util_code/effort_layout.R.
+let effortLayout = null;
+// (only asked for trap-level data: aggregated effort is given as trap-days)
+const isMultipleTrapDays = () => !isAggregated() && effortLayout === 'multiple';
+// all the questions needed for these data are answered
+const questionsAnswered = () => recordingLevel !== null && allCrabsMeasured !== null && (isAggregated() || effortLayout !== null);
 
 const stepViews = [...document.querySelectorAll('.step-view')];
 const stepLinks = [...document.querySelectorAll('.step-link')];
@@ -73,6 +85,15 @@ function renderPreview(kind, file, rows) {
   let selectedIndexes = headers.map((_, index) => index);
   const sizeHelp = isPartialMeasurement() ? { help: 'Carapace width in mm. Leave the size blank or "NA" for crabs that were counted but not measured.' } : {};
   const trapTypeHelp = 'Indicate whether the trap used to catch the crab is a minnow, fukui, or shrimp trap. All other trap types will be filtered out of the dataset';
+  // with multiple trap-days per effort row: a date set and a date retrieved
+  // (the date retrieved keeps the key 'date-checked', as the date the effort
+  // is counted on)
+  const effortDateFields = (singleLabel) => (isMultipleTrapDays() ? [
+    { key: 'date-set', label: 'Date deployed column', dateFormat: true, dateFormatLabel: 'Date deployed format', help: 'The date the trap was deployed. Its soak time is the date retrieved minus the date deployed, in days.' },
+    { key: 'date-checked', label: 'Date retrieved column', dateFormat: true, dateFormatLabel: 'Date retrieved format', help: 'The date the trap was retrieved. A crab is matched to the effort row whose dates deployed and retrieved (inclusive) include the crab\'s date.' },
+  ] : [
+    { key: 'date-checked', label: singleLabel, dateFormat: true },
+  ]);
   const selectionConfig = isAggregated() ? {
     catch: [
       { key: 'date', label: 'Date column', pattern: /date|time/i, dateFormat: true },
@@ -80,9 +101,9 @@ function renderPreview(kind, file, rows) {
       { key: 'trap-type', label: 'Trap type column', pattern: /trap.?type|gear.?type|type/i, help: trapTypeHelp },
     ],
     effort: [
-      { key: 'date-checked', label: 'Date column', pattern: /date/i, dateFormat: true },
+      ...effortDateFields('Date column'),
       { key: 'trap-type', label: 'Trap type column', pattern: /trap.?type|gear.?type|type/i, help: 'Indicate whether the traps are minnow, fukui, or shrimp traps. All other trap types will be filtered out of the dataset' },
-      { key: 'n-traps', label: 'Number of traps column', pattern: /number|traps|count|effort/i, help: 'Number of traps of this type set on this date. If traps were set for different lengths of time, use trap-days (number of traps × days each was set).' },
+      { key: 'n-traps', label: 'Number of trap-days column', pattern: /number|traps|count|effort/i, help: 'Number of trap-days (number of traps × days each was set) for this date and trap type.' },
     ],
   } : {
     catch: [
@@ -92,7 +113,7 @@ function renderPreview(kind, file, rows) {
       { key: 'trap-id', label: 'Trap ID column', pattern: /trap.?id|trap.?number|trap.?no/i, help: 'Unique ID that links the crab to the trap it was caught in' },
     ],
     effort: [
-      { key: 'date-checked', label: 'Date checked column', pattern: /date.?check|check.?date|date.?set|date.?retrieved|date.?pull/i, dateFormat: true },
+      ...effortDateFields('Date checked column'),
       { key: 'trap-type', label: 'Trap type column', pattern: /trap.?type|gear.?type|type/i, help: 'Indicate whether the trap used to catch the crab is a minnow, fukui, or shrimp trap. All other trap types will be filtered out of the dataset' },
       { key: 'trap-id', label: 'Trap ID column', pattern: /trap.?id|trap.?number|trap.?no/i, help: 'Unique ID that links the crab to the trap it was caught in' },
       ...(isPartialMeasurement() ? [{ key: 'measured', label: 'Measured column', pattern: /measur/i, help: 'Whether each trap\'s crabs were measured: "yes" if every crab in the trap has a size, "no" if they were counted but not measured.' }] : []),
@@ -178,12 +199,13 @@ function renderPreview(kind, file, rows) {
     removedTrapRows = rows.length - 1 - filteredRows.length;
   }
   let removedDateRows = 0;
-  const dateField = selectionConfig[kind]?.find((field) => field.dateFormat);
-  const dateSelect = dateField ? card.querySelector(`#${kind}-${dateField.key}-column`) : null;
-  const dateIndex = dateSelect?.value === '' ? -1 : Number(dateSelect?.value);
-  const dateFormatSelect = dateField ? card.querySelector(`#${kind}-${dateField.key}-format`) : null;
-  const dateFormat = dateFormatSelect?.value || '';
-  if (dateField && dateIndex >= 0 && dateFormat) {
+  // every date column (the effort data have two with multiple trap-days per
+  // row: date set and date retrieved)
+  (selectionConfig[kind] || []).filter((field) => field.dateFormat).forEach((dateField) => {
+    const dateSelect = card.querySelector(`#${kind}-${dateField.key}-column`);
+    const dateIndex = !dateSelect || dateSelect.value === '' ? -1 : Number(dateSelect.value);
+    const dateFormat = card.querySelector(`#${kind}-${dateField.key}-format`)?.value || '';
+    if (dateIndex < 0 || !dateFormat) return;
     const isValidDate = (row) => {
       const rawValue = row[dateIndex];
       if (!String(rawValue ?? '').trim()) return true;
@@ -192,8 +214,8 @@ function renderPreview(kind, file, rows) {
     const beforeDateFilter = filteredRows.length;
     removedRows = removedRows.concat(filteredRows.filter((row) => !isValidDate(row)));
     filteredRows = filteredRows.filter(isValidDate);
-    removedDateRows = beforeDateFilter - filteredRows.length;
-  }
+    removedDateRows += beforeDateFilter - filteredRows.length;
+  });
   if (uploadedData[kind]) uploadedData[kind].filteredRows = filteredRows;
   const selectedCount = previewHeaders.filter((header) => header !== '').length;
   summary.innerHTML = `<strong>${escapeHtml(file.name)}</strong><span>${filteredRows.length} rows · ${selectedCount} of ${previewHeaders.length} columns selected</span>`;
@@ -214,9 +236,10 @@ function renderPreview(kind, file, rows) {
 
 function allColumnsSelected() {
   if (!uploadedData.catch || !uploadedData.effort) return false;
+  const dateKeys = isMultipleTrapDays() ? ['date-set', 'date-checked'] : ['date-checked'];
   const requiredKeys = isAggregated()
-    ? { catch: ['date', 'size', 'trap-type'], effort: ['date-checked', 'trap-type', 'n-traps'] }
-    : { catch: ['date', 'size', 'trap-type', 'trap-id'], effort: ['date-checked', 'trap-type', 'trap-id', ...(isPartialMeasurement() ? ['measured'] : [])] };
+    ? { catch: ['date', 'size', 'trap-type'], effort: [...dateKeys, 'trap-type', 'n-traps'] }
+    : { catch: ['date', 'size', 'trap-type', 'trap-id'], effort: [...dateKeys, 'trap-type', 'trap-id', ...(isPartialMeasurement() ? ['measured'] : [])] };
   return Object.entries(requiredKeys).every(([kind, keys]) => keys.every((key) => selectedColumnIndex(kind, key) !== -1));
 }
 
@@ -328,6 +351,73 @@ function parseDateWithFormat(value, format) {
   return date;
 }
 
+const DAY_MS = 86400000;
+
+// date set and date retrieved of an effort row (multiple trap-days per row),
+// or null if either is missing or invalid
+function effortDateRange(row, setIndex, retrievedIndex) {
+  const set = parseDateWithFormat(row[setIndex], selectedDateFormat('effort', 'date-set'));
+  const retrieved = parseDateWithFormat(row[retrievedIndex], selectedDateFormat('effort', 'date-checked'));
+  return set && retrieved ? { set, retrieved } : null;
+}
+
+// For each catch date, the effort row it belongs to with multiple trap-days
+// per row: among the rows with the same key (trap ID and type, or trap
+// type) whose date set <= catch date <= date retrieved, the one retrieved
+// first, as match_to_deployment() in util_code/effort_layout.R picks it.
+// Returns a function (key, date) -> effort row index, or -1.
+function deploymentMatcher(effortRows, keyOf, setIndex, retrievedIndex, usable = () => true) {
+  const byKey = new Map();
+  effortRows.forEach((row, index) => {
+    const range = effortDateRange(row, setIndex, retrievedIndex);
+    const key = keyOf(row);
+    if (!range || !key || range.retrieved < range.set || !usable(row)) return;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push({ ...range, index });
+  });
+  byKey.forEach((list) => list.sort((a, b) => a.retrieved - b.retrieved));
+  return (key, date) => {
+    const match = (byKey.get(key) || []).find((d) => d.set <= date && date <= d.retrieved);
+    return match ? match.index : -1;
+  };
+}
+
+// checks of the date set column (multiple trap-days per effort row): its
+// format, and that each trap was retrieved after it was set
+function checkDateSetColumn(effortRows, setIndex, retrievedIndex, results) {
+  const isBlank = (value) => !String(value ?? '').trim();
+  const setFormat = selectedDateFormat('effort', 'date-set');
+  if (!setFormat) {
+    results.push({ status: 'error', message: 'Select a date format for the effort date deployed column.' });
+    return;
+  }
+  const invalid = effortRows.filter((row) => !isBlank(row[setIndex]) && !parseDateWithFormat(row[setIndex], setFormat)).length;
+  results.push(invalid === 0
+    ? { status: 'pass', message: 'All effort dates deployed match the selected date format.' }
+    : { status: 'error', message: `${invalid} effort row(s) have a date deployed that does not match the selected format.` });
+  if (!selectedDateFormat('effort', 'date-checked')) return;
+  let backwards = 0;
+  let sameDay = 0;
+  const soakDays = [];
+  effortRows.forEach((row) => {
+    const range = effortDateRange(row, setIndex, retrievedIndex);
+    if (!range) return;
+    const days = Math.round((range.retrieved - range.set) / DAY_MS);
+    if (days < 0) backwards += 1;
+    else if (days === 0) sameDay += 1;
+    if (days >= 0) soakDays.push(Math.max(days, 1));
+  });
+  if (backwards > 0) {
+    results.push({ status: 'warning', message: `${backwards} effort row(s) have a date retrieved before the date deployed. These rows will be removed in subsequent analyses.` });
+  }
+  if (sameDay > 0) {
+    results.push({ status: 'warning', message: `${sameDay} effort row(s) were deployed and retrieved on the same day. Each is counted as 1 soak day.` });
+  }
+  if (soakDays.length && backwards === 0 && sameDay === 0) {
+    results.push({ status: 'pass', message: `Every trap was retrieved after it was deployed (soak times of ${Math.min(...soakDays)} to ${Math.max(...soakDays)} days, from date deployed to date retrieved).` });
+  }
+}
+
 function runQualityChecks() {
   const results = [];
   if (!uploadedData.catch || !uploadedData.effort) {
@@ -342,14 +432,16 @@ function runQualityChecks() {
     trapId: selectedColumnIndex('catch', 'trap-id'),
   };
   const partial = isPartialMeasurement();
+  const multiple = isMultipleTrapDays();
   const effortCols = {
+    ...(multiple ? { dateSet: selectedColumnIndex('effort', 'date-set') } : {}),
     dateChecked: selectedColumnIndex('effort', 'date-checked'),
     trapType: selectedColumnIndex('effort', 'trap-type'),
     trapId: selectedColumnIndex('effort', 'trap-id'),
     ...(partial ? { measured: selectedColumnIndex('effort', 'measured') } : {}),
   };
   const catchLabels = { date: 'catch date', size: 'catch crab size', trapType: 'catch trap type', trapId: 'catch trap ID' };
-  const effortLabels = { dateChecked: 'effort date checked', trapType: 'effort trap type', trapId: 'effort trap ID', measured: 'effort measured' };
+  const effortLabels = { dateSet: 'effort date deployed', dateChecked: multiple ? 'effort date retrieved' : 'effort date checked', trapType: 'effort trap type', trapId: 'effort trap ID', measured: 'effort measured' };
   const missingColumns = [
     ...Object.entries(catchCols).filter(([, index]) => index === -1).map(([key]) => catchLabels[key]),
     ...Object.entries(effortCols).filter(([, index]) => index === -1).map(([key]) => effortLabels[key]),
@@ -417,7 +509,7 @@ function runQualityChecks() {
     }
   }
 
-  const effortMissing = effortRows.filter((row) => [effortCols.dateChecked, effortCols.trapId].some((index) => isBlank(row[index]))).length;
+  const effortMissing = effortRows.filter((row) => [effortCols.dateChecked, effortCols.trapId, ...(multiple ? [effortCols.dateSet] : [])].some((index) => isBlank(row[index]))).length;
   results.push(effortMissing === 0
     ? { status: 'pass', message: 'No missing values in the required effort columns.' }
     : { status: 'error', message: `${effortMissing} effort row(s) are missing a date or trap ID.` });
@@ -434,13 +526,14 @@ function runQualityChecks() {
 
   const effortFormat = selectedDateFormat('effort', 'date-checked');
   if (!effortFormat) {
-    results.push({ status: 'error', message: 'Select a date format for the effort date checked column.' });
+    results.push({ status: 'error', message: `Select a date format for the effort date ${multiple ? 'retrieved' : 'checked'} column.` });
   } else {
     const invalidEffortDates = effortRows.filter((row) => !isBlank(row[effortCols.dateChecked]) && !parseDateWithFormat(row[effortCols.dateChecked], effortFormat)).length;
     results.push(invalidEffortDates === 0
-      ? { status: 'pass', message: 'All effort dates match the selected date format.' }
-      : { status: 'error', message: `${invalidEffortDates} effort row(s) have a date that does not match the selected format.` });
+      ? { status: 'pass', message: `All effort dates${multiple ? ' retrieved' : ''} match the selected date format.` }
+      : { status: 'error', message: `${invalidEffortDates} effort row(s) have a date${multiple ? ' retrieved' : ''} that does not match the selected format.` });
   }
+  if (multiple) checkDateSetColumn(effortRows, effortCols.dateSet, effortCols.dateChecked, results);
 
   const dateKey = (date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
   const formatDateForDisplay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -453,8 +546,26 @@ function runQualityChecks() {
     const id = normalizeTrapId(trapId);
     return id && date ? `${id}|${normalizeTrapType(trapType)}|${dateKey(date)}` : null;
   };
-  const catchKey = (row) => deploymentKey(row[catchCols.trapId], row[catchCols.trapType], catchDate(row));
   const effortKey = (row) => deploymentKey(row[effortCols.trapId], row[effortCols.trapType], effortDate(row));
+  // with multiple trap-days per effort row, a crab's deployment is the row
+  // for its trap whose set-to-retrieved range contains its date (keyed by
+  // that row's date retrieved); one that matches no row gets a key no
+  // deployment has
+  const trapKey = (trapId, trapType) => {
+    const id = normalizeTrapId(trapId);
+    return id ? `${id}|${normalizeTrapType(trapType)}` : null;
+  };
+  const findDeployment = multiple
+    ? deploymentMatcher(effortRows, (row) => trapKey(row[effortCols.trapId], row[effortCols.trapType]), effortCols.dateSet, effortCols.dateChecked)
+    : null;
+  const catchKey = (row) => {
+    if (!multiple) return deploymentKey(row[catchCols.trapId], row[catchCols.trapType], catchDate(row));
+    const date = catchDate(row);
+    const key = trapKey(row[catchCols.trapId], row[catchCols.trapType]);
+    if (!date || !key) return null;
+    const index = findDeployment(key, date);
+    return index >= 0 ? effortKey(effortRows[index]) : `no deployment|${key}|${dateKey(date)}`;
+  };
   const deploymentLabel = (row) => `${formatDateForDisplay(catchDate(row))} / ${String(row[catchCols.trapId]).trim()} (${normalizeTrapType(row[catchCols.trapType])})`;
 
   const effortDeployments = new Set(effortRows.map(effortKey).filter(Boolean));
@@ -463,8 +574,8 @@ function runQualityChecks() {
     return key !== null && !effortDeployments.has(key);
   }).map(deploymentLabel);
   results.push(unmatchedRows.length === 0
-    ? { status: 'pass', message: 'Every catch record\'s date, trap ID and trap type match a deployment in the effort data.' }
-    : { status: 'warning', message: `${unmatchedRows.length} catch row(s) have a date, trap ID and trap type combination that isn't in the effort data: ${unmatchedRows.join(', ')}. These rows will be removed in subsequent analyses. Trap IDs are matched ignoring capitalization and spaces.` });
+    ? { status: 'pass', message: multiple ? 'Every catch record\'s trap ID and trap type match a deployment in the effort data whose dates deployed and retrieved include the catch date.' : 'Every catch record\'s date, trap ID and trap type match a deployment in the effort data.' }
+    : { status: 'warning', message: multiple ? `${unmatchedRows.length} catch row(s) have no deployment of their trap (trap ID and trap type) in the effort data whose dates deployed and retrieved include the catch date: ${unmatchedRows.join(', ')}. These rows will be removed in subsequent analyses. Trap IDs are matched ignoring capitalization and spaces.` : `${unmatchedRows.length} catch row(s) have a date, trap ID and trap type combination that isn't in the effort data: ${unmatchedRows.join(', ')}. These rows will be removed in subsequent analyses. Trap IDs are matched ignoring capitalization and spaces.` });
 
   // measurement is all or nothing per trap: every crab in a trap marked
   // measured ("yes") must have a size, and no crab in a trap marked not
@@ -514,7 +625,29 @@ function runQualityChecks() {
   });
   results.push(duplicateDeployments === 0
     ? { status: 'pass', message: 'No duplicate trap deployments found in the effort data.' }
-    : { status: 'warning', message: `${duplicateDeployments} effort row(s) repeat the same trap ID, trap type and date checked.` });
+    : { status: 'warning', message: `${duplicateDeployments} effort row(s) repeat the same trap ID, trap type and date ${multiple ? 'retrieved' : 'checked'}.` });
+
+  // deployments of the same trap shouldn't overlap (a trap can be retrieved
+  // and set again on the same day); a crab on an overlapping date goes with
+  // the deployment retrieved first
+  if (multiple) {
+    const byTrap = new Map();
+    effortRows.forEach((row) => {
+      const range = effortDateRange(row, effortCols.dateSet, effortCols.dateChecked);
+      const key = trapKey(row[effortCols.trapId], row[effortCols.trapType]);
+      if (!range || !key || range.retrieved < range.set) return;
+      if (!byTrap.has(key)) byTrap.set(key, []);
+      byTrap.get(key).push(range);
+    });
+    let overlapping = 0;
+    byTrap.forEach((list) => {
+      list.sort((a, b) => a.set - b.set);
+      for (let i = 1; i < list.length; i += 1) if (list[i].set < list[i - 1].retrieved) overlapping += 1;
+    });
+    results.push(overlapping === 0
+      ? { status: 'pass', message: 'No trap has deployments with overlapping dates.' }
+      : { status: 'warning', message: `${overlapping} effort row(s) are deployed before the same trap's previous deployment was retrieved. A crab caught on a date covered by both is counted with the deployment retrieved first.` });
+  }
 
   return results;
 }
@@ -530,13 +663,15 @@ function runAggregatedQualityChecks() {
     size: selectedColumnIndex('catch', 'size'),
     trapType: selectedColumnIndex('catch', 'trap-type'),
   };
+  const multiple = isMultipleTrapDays();
   const effortCols = {
+    ...(multiple ? { dateSet: selectedColumnIndex('effort', 'date-set') } : {}),
     date: selectedColumnIndex('effort', 'date-checked'),
     trapType: selectedColumnIndex('effort', 'trap-type'),
     nTraps: selectedColumnIndex('effort', 'n-traps'),
   };
   const catchLabels = { date: 'catch date', size: 'catch crab size', trapType: 'catch trap type' };
-  const effortLabels = { date: 'effort date', trapType: 'effort trap type', nTraps: 'effort number of traps' };
+  const effortLabels = { dateSet: 'effort date deployed', date: multiple ? 'effort date retrieved' : 'effort date', trapType: 'effort trap type', nTraps: 'effort number of trap-days' };
   const missingColumns = [
     ...Object.entries(catchCols).filter(([, index]) => index === -1).map(([key]) => catchLabels[key]),
     ...Object.entries(effortCols).filter(([, index]) => index === -1).map(([key]) => effortLabels[key]),
@@ -583,14 +718,14 @@ function runAggregatedQualityChecks() {
       : { status: 'error', message: `${badSizes} catch row(s) have a crab size that isn't a number (for example "NA"). If some crabs were counted but not measured, answer "No" to ${measuredQuestion}.` });
   }
 
-  const effortMissing = effortRows.filter((row) => isBlank(row[effortCols.date]) || isBlank(row[effortCols.nTraps])).length;
+  const effortMissing = effortRows.filter((row) => isBlank(row[effortCols.date]) || isBlank(row[effortCols.nTraps]) || (multiple && isBlank(row[effortCols.dateSet]))).length;
   results.push(effortMissing === 0
     ? { status: 'pass', message: 'No missing values in the required effort columns.' }
-    : { status: 'error', message: `${effortMissing} effort row(s) are missing a date or number of traps.` });
+    : { status: 'error', message: `${effortMissing} effort row(s) are missing a date or number of trap-days.` });
   const badTraps = effortRows.filter((row) => !isBlank(row[effortCols.nTraps]) && !(Number(row[effortCols.nTraps]) >= 0)).length;
   results.push(badTraps === 0
-    ? { status: 'pass', message: 'Every number of traps is a number of 0 or more.' }
-    : { status: 'error', message: `${badTraps} effort row(s) have a number of traps that isn't a number of 0 or more.` });
+    ? { status: 'pass', message: 'Every number of trap-days is a number of 0 or more.' }
+    : { status: 'error', message: `${badTraps} effort row(s) have a number of trap-days that isn't a number of 0 or more.` });
 
   const catchFormat = selectedDateFormat('catch', 'date');
   const effortFormat = selectedDateFormat('effort', 'date-checked');
@@ -603,13 +738,14 @@ function runAggregatedQualityChecks() {
       : { status: 'error', message: `${invalid} catch row(s) have a date that does not match the selected format.` });
   }
   if (!effortFormat) {
-    results.push({ status: 'error', message: 'Select a date format for the effort date column.' });
+    results.push({ status: 'error', message: `Select a date format for the effort date${multiple ? ' retrieved' : ''} column.` });
   } else {
     const invalid = effortRows.filter((row) => !isBlank(row[effortCols.date]) && !parseDateWithFormat(row[effortCols.date], effortFormat)).length;
     results.push(invalid === 0
-      ? { status: 'pass', message: 'All effort dates match the selected date format.' }
-      : { status: 'error', message: `${invalid} effort row(s) have a date that does not match the selected format.` });
+      ? { status: 'pass', message: `All effort dates${multiple ? ' retrieved' : ''} match the selected date format.` }
+      : { status: 'error', message: `${invalid} effort row(s) have a date${multiple ? ' retrieved' : ''} that does not match the selected format.` });
   }
+  if (multiple) checkDateSetColumn(effortRows, effortCols.dateSet, effortCols.date, results);
 
   // traps set per date and trap type (rows for the same date and type are
   // added up, as prep_model_data_agg.R adds them up)
@@ -625,23 +761,29 @@ function runAggregatedQualityChecks() {
     trapsSet.set(k, (trapsSet.get(k) || 0) + n);
     rowsPerKey.set(k, (rowsPerKey.get(k) || 0) + 1);
   });
+  // with multiple trap-days per row, a crab matches a row of its trap type
+  // (with at least one trap) whose set-to-retrieved range contains its date
+  const findDeployment = multiple
+    ? deploymentMatcher(effortRows, (row) => normalizeTrapType(row[effortCols.trapType]), effortCols.dateSet, effortCols.date, (row) => Number(row[effortCols.nTraps]) > 0)
+    : null;
   const unmatched = new Map();
   catchRows.forEach((row) => {
     const date = catchFormat ? parseDateWithFormat(row[catchCols.date], catchFormat) : null;
     if (!date) return;
     const k = key(date, row[catchCols.trapType]);
-    if (!(trapsSet.get(k) > 0)) unmatched.set(k, (unmatched.get(k) || 0) + 1);
+    const matched = multiple ? findDeployment(normalizeTrapType(row[catchCols.trapType]), date) >= 0 : trapsSet.get(k) > 0;
+    if (!matched) unmatched.set(k, (unmatched.get(k) || 0) + 1);
   });
   const nUnmatched = [...unmatched.values()].reduce((a, b) => a + b, 0);
   const unmatchedList = [...unmatched.keys()];
   results.push(nUnmatched === 0
-    ? { status: 'pass', message: 'Every crab\'s date and trap type match effort with at least one trap in the effort data.' }
-    : { status: 'warning', message: `${nUnmatched} crab(s) were caught on a date and trap type with no traps in the effort data: ${unmatchedList.slice(0, 10).join(', ')}${unmatchedList.length > 10 ? `, and ${unmatchedList.length - 10} more` : ''}. These crabs will be removed in subsequent analyses.` });
+    ? { status: 'pass', message: multiple ? 'Every crab\'s trap type matches effort with at least one trap whose dates set and retrieved include the crab\'s date.' : 'Every crab\'s date and trap type match effort with at least one trap in the effort data.' }
+    : { status: 'warning', message: `${nUnmatched} crab(s) were caught on a date and trap type with no traps in the effort data${multiple ? ' set and retrieved around that date' : ''}: ${unmatchedList.slice(0, 10).join(', ')}${unmatchedList.length > 10 ? `, and ${unmatchedList.length - 10} more` : ''}. These crabs will be removed in subsequent analyses.` });
 
   const repeated = [...rowsPerKey.values()].filter((n) => n > 1).length;
   results.push(repeated === 0
-    ? { status: 'pass', message: 'Each date and trap type appears once in the effort data.' }
-    : { status: 'warning', message: `${repeated} date and trap type combination(s) appear in more than one effort row. Their numbers of traps will be added together.` });
+    ? { status: 'pass', message: `Each date${multiple ? ' retrieved' : ''} and trap type appears once in the effort data.` }
+    : { status: 'warning', message: multiple ? `${repeated} date retrieved and trap type combination(s) appear in more than one effort row. Their trap-days (traps × soak days) will be added together.` : `${repeated} date and trap type combination(s) appear in more than one effort row. Their numbers of trap-days will be added together.` });
 
   return results;
 }
@@ -869,6 +1011,12 @@ function buildVisualizationData() {
   // aggregated effort gives the number of traps on each row; trap-level
   // effort has one row per trap
   const nTrapsIndex = isAggregated() ? selectedColumnIndex('effort', 'n-traps') : -1;
+  // soak days per trap, for CPUE per trap-day: date retrieved - date set
+  // with multiple trap-days per row (a same-day row counts as 1, and a row
+  // retrieved before it was set is left out, as the model prep does), else 1
+  const multiple = isMultipleTrapDays();
+  const setIndex = multiple ? selectedColumnIndex('effort', 'date-set') : -1;
+  const setFormat = multiple ? selectedDateFormat('effort', 'date-set') : '';
   const catchFormat = selectedDateFormat('catch', 'date');
   const effortFormat = selectedDateFormat('effort', 'date-checked');
   const catchRows = uploadedData.catch?.filteredRows || [];
@@ -906,11 +1054,21 @@ function buildVisualizationData() {
     if (!date) return;
     const jday = biweekBreakFor(date);
     if (jday === null) return;
+    let soak = 1;
+    if (multiple) {
+      const set = setFormat ? parseDateWithFormat(row[setIndex], setFormat) : null;
+      if (!set) return;
+      const days = Math.round((date - set) / DAY_MS);
+      if (days < 0) return;
+      soak = Math.max(days, 1);
+    }
     const year = date.getFullYear();
     const trapType = normalizeTrapType(row[effortCols.trapType]);
     const key = `${year}|${jday}|${trapType}`;
-    if (!groups.has(key)) groups.set(key, { year, jday, trapType, n: 0 });
-    groups.get(key).n += nTrapsIndex >= 0 ? (Number(row[nTrapsIndex]) || 0) : 1;
+    if (!groups.has(key)) groups.set(key, { year, jday, trapType, n: 0, trapDays: 0 });
+    const traps = nTrapsIndex >= 0 ? (Number(row[nTrapsIndex]) || 0) : 1;
+    groups.get(key).n += traps;
+    groups.get(key).trapDays += traps * soak;
   });
   let effortSummary = [...groups.values()].map((g) => ({ ...g, totalCatch: catchCounts.get(`${g.year}|${g.jday}|${g.trapType}`) || 0 }));
 
@@ -918,9 +1076,10 @@ function buildVisualizationData() {
     const aggregated = new Map();
     effortSummary.forEach((g) => {
       const key = `${g.jday}|${g.trapType}`;
-      if (!aggregated.has(key)) aggregated.set(key, { jday: g.jday, trapType: g.trapType, n: 0, totalCatch: 0 });
+      if (!aggregated.has(key)) aggregated.set(key, { jday: g.jday, trapType: g.trapType, n: 0, trapDays: 0, totalCatch: 0 });
       const a = aggregated.get(key);
       a.n += g.n;
+      a.trapDays += g.trapDays;
       a.totalCatch += g.totalCatch;
     });
     effortSummary = [...aggregated.values()];
@@ -933,7 +1092,8 @@ function buildVisualizationData() {
   return {
     catchPoints,
     unmeasuredCount: allCatch.length - catchPoints.length,
-    cpuePoints: effortSummary.map((g) => ({ x: xDateFor(g), y: g.n > 0 ? g.totalCatch / g.n : 0, series: g.trapType })),
+    // catch per trap-day (with one trap-day per effort row, per trap)
+    cpuePoints: effortSummary.map((g) => ({ x: xDateFor(g), y: g.trapDays > 0 ? g.totalCatch / g.trapDays : 0, series: g.trapType })),
     effortPoints: effortSummary.map((g) => ({ x: xDateFor(g), y: g.n, series: g.trapType })),
     totalCatchPoints: effortSummary.map((g) => ({ x: xDateFor(g), y: g.totalCatch, series: g.trapType })),
   };
@@ -965,6 +1125,22 @@ function formatDateShortWithYear(date) {
   return `${MONTH_ABBR[date.getMonth()]} ${date.getDate()} '${String(date.getFullYear()).slice(-2)}`;
 }
 
+// small, repeatable pseudo-random numbers in [0, 1) (mulberry32), so jittered
+// points stay put when a chart is redrawn
+function seededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// opts.jitter = { x, y }: scatter points are shifted at random by up to that
+// many pixels each way, so crabs with the same date and size don't hide each
+// other; tooltips still give the recorded values
 function renderSvgChart(mountId, points, opts) {
   const mount = document.querySelector(`#${mountId}`);
   if (!mount) return;
@@ -1002,10 +1178,14 @@ function renderSvgChart(mountId, points, opts) {
     if (opts.mode === 'line') {
       seriesMarkup += `<polyline points="${sorted.map((p) => `${xScale(p.x)},${yScale(p.y)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="2" />`;
     }
+    const random = seededRandom(series.length * 7919 + rows.length);
+    const jitter = (amount) => (amount ? (random() * 2 - 1) * amount : 0);
     seriesMarkup += sorted.map((p) => {
       const xDisplay = opts.xIsDate ? (opts.tooltipDateFormat === 'short' ? formatDateShort(new Date(p.x)) : formatDateLong(new Date(p.x))) : formatAxisNumber(p.x);
       const tooltip = `${series}\n${opts.xLabel}: ${xDisplay}\n${opts.yLabel}: ${formatTooltipNumber(p.y)}`;
-      return `<circle class="chart-point" cx="${xScale(p.x)}" cy="${yScale(p.y)}" r="4" fill="${color}" data-tooltip="${escapeHtml(tooltip)}"></circle>`;
+      const cx = xScale(p.x) + jitter(opts.jitter?.x);
+      const cy = yScale(p.y) + jitter(opts.jitter?.y);
+      return `<circle class="chart-point" cx="${cx}" cy="${cy}" r="4" fill="${color}" data-tooltip="${escapeHtml(tooltip)}"></circle>`;
     }).join('');
   });
 
@@ -1110,14 +1290,14 @@ function renderVisualizations() {
   populateYearSelects();
   const data = buildVisualizationData();
   const tooltipDateFormat = selectedVisualizationYear === 'all' ? 'short' : 'long';
-  renderSvgChart('chart-catch-size', data.catchPoints, { mode: 'scatter', xLabel: 'date', yLabel: 'size (mm)', xIsDate: true, dateAxisFormat: 'withYear' });
+  renderSvgChart('chart-catch-size', data.catchPoints, { mode: 'scatter', xLabel: 'date', yLabel: 'size (mm)', xIsDate: true, dateAxisFormat: 'withYear', jitter: { x: 5, y: 2 } });
   const sizeNote = document.querySelector('#catch-size-note');
   sizeNote.hidden = !isPartialMeasurement();
   sizeNote.textContent = isPartialMeasurement()
     ? `Only crabs with a measured size are shown (${data.catchPoints.length.toLocaleString()} crabs). The ${data.unmeasuredCount.toLocaleString()} crabs counted without a size are included in the other charts.`
     : '';
-  renderSvgChart('chart-cpue', data.cpuePoints, { mode: 'line', xLabel: 'date', yLabel: 'CPUE (crabs/trap)', xIsDate: true, tooltipDateFormat });
-  renderSvgChart('chart-effort', data.effortPoints, { mode: 'line', xLabel: 'date', yLabel: 'number of traps', xIsDate: true, tooltipDateFormat });
+  renderSvgChart('chart-cpue', data.cpuePoints, { mode: 'line', xLabel: 'date', yLabel: 'CPUE (crabs/trap-day)', xIsDate: true, tooltipDateFormat });
+  renderSvgChart('chart-effort', data.effortPoints, { mode: 'line', xLabel: 'date', yLabel: isAggregated() ? 'number of trap-days' : 'number of traps', xIsDate: true, tooltipDateFormat });
   renderSvgChart('chart-catch-total', data.totalCatchPoints, { mode: 'line', xLabel: 'date', yLabel: 'crab count', xIsDate: true, tooltipDateFormat });
 }
 
@@ -1207,10 +1387,9 @@ document.querySelectorAll('input[name="recording-level"]').forEach((radio) => ra
   if (!radio.checked) return;
   const changed = recordingLevel !== null && recordingLevel !== radio.value;
   recordingLevel = radio.value;
-  document.querySelector('#effort-description').textContent = isAggregated()
-    ? 'How many traps were set? This file should contain one row per date and trap type, with the number of traps set.'
-    : 'How many traps were set? This file should contain one row per trap.';
+  updateQuestionHelp();
   document.querySelector('#measurement-question').hidden = false;
+  updateQuestionFlow();
   if (changed) answersChanged();
 }));
 document.querySelectorAll('input[name="all-measured"]').forEach((radio) => radio.addEventListener('change', () => {
@@ -1218,9 +1397,73 @@ document.querySelectorAll('input[name="all-measured"]').forEach((radio) => radio
   const answer = radio.value === 'yes';
   const changed = allCrabsMeasured !== null && allCrabsMeasured !== answer;
   allCrabsMeasured = answer;
-  showUploads();
+  updateQuestionFlow();
   if (changed) answersChanged();
 }));
+document.querySelectorAll('input[name="effort-layout"]').forEach((radio) => radio.addEventListener('change', () => {
+  if (!radio.checked) return;
+  const changed = effortLayout !== null && effortLayout !== radio.value;
+  effortLayout = radio.value;
+  updateQuestionFlow();
+  if (changed) answersChanged();
+}));
+
+// help for the second question, which depends on the answer to the first
+// (trap-level or aggregated)
+const MEASUREMENT_HELP = {
+  trap: 'Measurement should be all or nothing for each trap: either every crab in a trap was measured, or none was. If some crabs are not measured, the model uses the counts from unmeasured traps and estimates the sizes of those crabs.',
+  aggregated: 'If some crabs are not measured, the measured crabs should be a random sample of each date’s catch (for example, the first crabs taken out of the traps), not chosen by size. The model uses the counts from unmeasured traps and estimates the sizes of those crabs.',
+};
+function updateQuestionHelp() {
+  document.querySelector('#measurement-help').textContent = MEASUREMENT_HELP[isAggregated() ? 'aggregated' : 'trap'];
+}
+
+// shows the third question (trap-level data only, once the second is
+// answered), then the data requirements and upload boxes once every
+// question needed is answered
+function updateQuestionFlow() {
+  document.querySelector('#trapday-question').hidden = isAggregated() || allCrabsMeasured === null;
+  if (questionsAnswered()) {
+    renderDataRequirements();
+    showUploads();
+  }
+}
+
+// the columns each file needs, from the answers to the questions
+function renderDataRequirements() {
+  const partial = isPartialMeasurement();
+  const trapTypeNote = '(only minnow, Fukui, and shrimp will be used)';
+  const catchColumns = [
+    'Date',
+    `Type of trap the crab was caught in ${trapTypeNote}`,
+    `Size of crab (carapace width, mm)${partial ? '. Crabs that were not measured should be blank or "NA"' : ''}`,
+    ...(isAggregated() ? [] : ['Unique trap ID']),
+  ];
+  let effortIntro;
+  let effortColumns;
+  let joinNote;
+  if (isAggregated()) {
+    effortIntro = 'one row for each removal period/trap type combination, with columns:';
+    effortColumns = ['Date', `Type of trap ${trapTypeNote}`, 'Number of trap-days (number of traps x days each was set, for this date/trap type combination)'];
+    joinNote = 'Catch will be joined to effort data based on the date and trap type.';
+  } else {
+    effortIntro = 'one row for each trap set, with columns:';
+    effortColumns = [
+      ...(isMultipleTrapDays() ? ['Date trap was deployed', 'Date trap was retrieved'] : ['Date']),
+      `Type of trap ${trapTypeNote}`,
+      'Unique trap ID',
+      ...(partial ? ['Measured ("yes" or "no" to indicate if crabs caught in this trap were measured)'] : []),
+    ];
+    joinNote = isMultipleTrapDays()
+      ? 'Catch will be joined to effort data based on the trap type, trap ID, and capture date falling within the bounds of the deployed and retrieved dates.'
+      : 'Catch will be joined to effort data based on the date, trap type, and trap ID.';
+  }
+  const list = (items) => `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+  const panel = document.querySelector('#data-requirements');
+  panel.innerHTML = `<div class="data-requirement"><p><strong>Catch data:</strong> one row for each caught crab, with columns:</p>${list(catchColumns)}</div>`
+    + `<div class="data-requirement"><p><strong>Effort data:</strong> ${effortIntro}</p>${list(effortColumns)}<p class="data-requirement-note">${escapeHtml(joinNote)}</p></div>`;
+  panel.hidden = false;
+}
 
 document.querySelectorAll('.drop-zone').forEach((zone) => {
   const kind = zone.dataset.kind;
@@ -1231,7 +1474,7 @@ document.querySelectorAll('.drop-zone').forEach((zone) => {
   input.addEventListener('change', () => handleFile(kind, input.files[0]));
   ['dragenter', 'dragover'].forEach((name) => zone.addEventListener(name, (event) => { event.preventDefault(); zone.classList.add('is-over'); }));
   ['dragleave', 'drop'].forEach((name) => zone.addEventListener(name, (event) => { event.preventDefault(); zone.classList.remove('is-over'); }));
-  zone.addEventListener('drop', (event) => { if (recordingLevel !== null && allCrabsMeasured !== null) handleFile(kind, event.dataTransfer.files[0]); });
+  zone.addEventListener('drop', (event) => { if (questionsAnswered()) handleFile(kind, event.dataTransfer.files[0]); });
 });
 
 function formatDateForExport(date) {
@@ -1261,10 +1504,19 @@ function buildModelExportRows() {
     return [formatDateForExport(date), row[catchCols.trapType], row[catchCols.trapId], size];
   }).filter(Boolean);
 
+  // with multiple trap-days per row, each row starts with its date set
+  const multiple = isMultipleTrapDays();
+  const setIndex = multiple ? selectedColumnIndex('effort', 'date-set') : -1;
+  const setFormat = multiple ? selectedDateFormat('effort', 'date-set') : '';
   const effortRows = (uploadedData.effort?.filteredRows || []).map((row) => {
     const date = effortFormat ? parseDateWithFormat(row[effortCols.dateChecked], effortFormat) : null;
     if (!date) return null;
     const out = [formatDateForExport(date), row[effortCols.trapType], row[effortCols.trapId]];
+    if (multiple) {
+      const set = setFormat ? parseDateWithFormat(row[setIndex], setFormat) : null;
+      if (!set) return null;
+      out.unshift(formatDateForExport(set));
+    }
     if (partial) out.push(normalizeMeasured(row[measuredIndex]));
     return out;
   }).filter(Boolean);
@@ -1273,8 +1525,8 @@ function buildModelExportRows() {
 }
 
 // aggregated data (see prep_model_data_agg.R): catch as date, trap type and
-// size (blank when not measured); effort as date, trap type and number of
-// traps
+// size (blank when not measured); effort as date (or date set and date
+// retrieved), trap type and number of traps
 function buildAggregatedExportRows() {
   const catchCols = { date: selectedColumnIndex('catch', 'date'), size: selectedColumnIndex('catch', 'size'), trapType: selectedColumnIndex('catch', 'trap-type') };
   const effortCols = { date: selectedColumnIndex('effort', 'date-checked'), trapType: selectedColumnIndex('effort', 'trap-type'), nTraps: selectedColumnIndex('effort', 'n-traps') };
@@ -1291,11 +1543,17 @@ function buildAggregatedExportRows() {
     return [formatDateForExport(date), row[catchCols.trapType], size];
   }).filter(Boolean);
 
+  // with multiple trap-days per row, each row starts with its date set
+  const multiple = isMultipleTrapDays();
+  const setIndex = multiple ? selectedColumnIndex('effort', 'date-set') : -1;
+  const setFormat = multiple ? selectedDateFormat('effort', 'date-set') : '';
   const effortRows = (uploadedData.effort?.filteredRows || []).map((row) => {
     const date = effortFormat ? parseDateWithFormat(row[effortCols.date], effortFormat) : null;
     const n = Number(row[effortCols.nTraps]);
     if (!date || !(n >= 0)) return null;
-    return [formatDateForExport(date), row[effortCols.trapType], n];
+    if (!multiple) return [formatDateForExport(date), row[effortCols.trapType], n];
+    const set = setFormat ? parseDateWithFormat(row[setIndex], setFormat) : null;
+    return set ? [formatDateForExport(set), formatDateForExport(date), row[effortCols.trapType], n] : null;
   }).filter(Boolean);
 
   return { catchRows, effortRows };
@@ -1502,7 +1760,7 @@ document.querySelector('#regime-run-button').addEventListener('click', (event) =
   }
 
   const PHASE_LABELS = { preparing: 'Preparing data', compiling: 'Building and compiling the model', sampling: 'Sampling', saving: 'Saving results' };
-  runJob('fit', { catchRows, effortRows, aggregated: isAggregated() }, (status) => showJobProgress(status, { bar, title, copy }, PHASE_LABELS))
+  runJob('fit', { catchRows, effortRows, aggregated: isAggregated(), multipleTrapDays: isMultipleTrapDays() }, (status) => showJobProgress(status, { bar, title, copy }, PHASE_LABELS))
     .then((result) => {
       userData.fit = result;
       ring.classList.add('is-done');

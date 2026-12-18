@@ -1,12 +1,13 @@
 library(tidyverse)
 
 source("util_code/constants.R")
+source("util_code/effort_layout.R")
 
 # Prepares catch and effort data that aren't recorded trap by trap, for the
 # aggregated models (model_code_*_agg.R). The trap-level version is
 # prep_model_data.R.
 #
-# command-line args: <catch_csv> <effort_csv> <output_dir> <catch_date_format> <effort_date_format>
+# command-line args: <catch_csv> <effort_csv> <output_dir> <catch_date_format> <effort_date_format> <effort_layout>
 #
 # Catch CSV columns: date, trap type, crab size (carapace width, mm). One row
 # per crab. Its trap type must be fukui, minnow or shrimp (in any
@@ -21,6 +22,13 @@ source("util_code/constants.R")
 # its soak time, so effort is used as trap-days (traps x soak days).
 # Catch is matched to effort by date and trap type; crabs with no matching
 # effort are dropped.
+# effort_layout (see effort_layout.R): "single" (default) if each effort row
+# is the traps checked on one date, with the columns above; "multiple" if
+# each row covers one or more trap-days, as date set, date retrieved, trap
+# type and number of traps. Soak days are then date retrieved - date set (so
+# effort is traps x (date retrieved - date set) trap-days), and a crab
+# belongs to the row of its trap type whose set-to-retrieved range contains
+# its date, counted on that row's date retrieved.
 # date formats use R's strptime/as.Date tokens (e.g. "%m/%d/%Y", "%Y-%m-%d")
 args <- commandArgs(trailingOnly = TRUE)
 catch_path <- if (length(args) >= 1) args[1] else "sample_data/draytonharbor_agg_catch.csv"
@@ -28,6 +36,8 @@ effort_path <- if (length(args) >= 2) args[2] else "sample_data/draytonharbor_ag
 output_dir <- if (length(args) >= 3) args[3] else "data/model_data_agg"
 date_format_catch <- if (length(args) >= 4) args[4] else "%m/%d/%Y"
 date_format_effort <- if (length(args) >= 5) args[5] else "%m/%d/%Y"
+effort_layout <- if (length(args) >= 6) args[6] else "single"
+multiple_days <- effort_layout == "multiple"
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 
 # IPM mesh, as in prep_model_data.R
@@ -44,17 +54,27 @@ catch <- read.csv(catch_path)
 effort <- read.csv(effort_path)
 if (ncol(catch) < 3) stop("The catch data need 3 columns: date, trap type and crab size.")
 if (ncol(effort) < 3) stop("The effort data need at least 3 columns: date, trap type and number of traps.")
+if (multiple_days && ncol(effort) < 4) {
+  stop("The effort data need 4 columns: date set, date retrieved, trap type and number of traps.")
+}
 
 catch <- catch[, 1:3]
 colnames(catch) <- c("date", "trap_type", "crab_size")
-effort$soak <- if (ncol(effort) >= 4) suppressWarnings(as.numeric(effort[[4]])) else 1
-effort <- effort[, c(1:3, ncol(effort))]
-colnames(effort) <- c("date", "trap_type", "n_traps", "soak")
+if (multiple_days) {
+  effort <- data.frame(date_set = as.Date(effort[[1]], date_format_effort),
+                       date = as.Date(effort[[2]], date_format_effort),
+                       trap_type = effort[[3]], n_traps = effort[[4]])
+  effort$soak <- soak_days_from_dates(effort$date_set, effort$date)
+} else {
+  effort <- data.frame(date = as.Date(effort[[1]], date_format_effort),
+                       trap_type = effort[[2]], n_traps = effort[[3]],
+                       soak = if (ncol(effort) >= 4) suppressWarnings(as.numeric(effort[[4]])) else 1)
+  effort$date_set <- effort$date
+}
 
 catch$date <- as.Date(catch$date, date_format_catch)
-effort$date <- as.Date(effort$date, date_format_effort)
 catch <- catch[!is.na(catch$date), ]
-effort <- effort[!is.na(effort$date), ]
+effort <- effort[!is.na(effort$date) & !is.na(effort$date_set), ]
 
 # lower case, no whitespace (as in prep_model_data.R)
 clean_type <- function(v) gsub("[[:space:]]", "", tolower(ifelse(is.na(v), "", v)))
@@ -80,6 +100,20 @@ if (any(bad)) {
 effort$trap_days <- effort$n_traps * effort$soak
 # rows with no traps set aren't effort (crabs on those dates are dropped below)
 effort <- effort[effort$trap_days > 0, ]
+
+# multiple trap-days per row: each crab belongs to the row of its trap type
+# whose set-to-retrieved range contains its date, and is counted on that
+# row's date retrieved; crabs with no such row are dropped
+if (multiple_days) {
+  deployment <- match_to_deployment(catch$date, catch$trap_type, effort$date_set,
+                                    effort$date, effort$trap_type)
+  if (any(is.na(deployment))) {
+    message(sum(is.na(deployment)), " crab(s) with no effort row of their trap ",
+            "type covering their date were dropped.")
+  }
+  catch <- catch[!is.na(deployment), ]
+  catch$date <- effort$date[deployment[!is.na(deployment)]]
+}
 
 # a missing size means the crab was counted but not measured
 catch$crab_size <- suppressWarnings(as.numeric(catch$crab_size))

@@ -162,6 +162,23 @@ footer span:first-child { color: var(--ink); font-weight: 700; }
 .info-tooltip-button { display: inline-grid; width: 16px; height: 16px; padding: 0; place-items: center; color: var(--mint-deep); background: white; border: 1px solid var(--mint-deep); border-radius: 50%; font: inherit; font-size: 10px; font-weight: 700; line-height: 1; cursor: help; }
 .info-tooltip-text { position: absolute; bottom: calc(100% + 7px); left: 50%; z-index: 2; width: 190px; padding: 8px 10px; color: white; background: var(--ink); font-size: 11px; line-height: 1.35; opacity: 0; pointer-events: none; transform: translate(-50%, 4px); transition: opacity .15s ease, transform .15s ease; }
 .info-tooltip:hover .info-tooltip-text, .info-tooltip:focus-within .info-tooltip-text { opacity: 1; transform: translate(-50%, 0); }
+/* help next to the upload questions: wider, opening below and to the right
+   of the button, in normal-weight text */
+.measurement-question { position: relative; }
+.question-tooltip { position: static; margin-left: 4px; vertical-align: middle; }
+/* placed against the question box (not the button, which can sit at the
+   far right of a long question) so it never runs off the page */
+.question-tooltip .info-tooltip-text { top: 44px; bottom: auto; left: 20px; width: min(460px, calc(100% - 40px)); font-size: 12px; font-weight: 400; line-height: 1.45; transform: translate(0, -4px); }
+.question-tooltip:hover .info-tooltip-text, .question-tooltip:focus-within .info-tooltip-text { transform: translate(0, 0); }
+.tooltip-paragraph { display: block; margin-top: 8px; }
+/* the columns each file needs, shown once the upload questions are answered */
+.data-requirements { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 24px 0 0; }
+.data-requirement { padding: 16px 20px; background: white; border: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--ink); }
+.data-requirement p { margin: 0; }
+.data-requirement ul { margin: 8px 0 0; padding-left: 20px; }
+.data-requirement li + li { margin-top: 3px; }
+.data-requirement-note { margin-top: 10px !important; color: var(--muted); }
+@media (max-width: 800px) { .data-requirements { grid-template-columns: 1fr; } }
 .column-selection select { width: 100%; padding: 7px 8px; font-size: 11px; }
 .data-preview p { margin: 12px 0 6px; color: var(--mint-deep); font-size: 10px; font-weight: 700; text-transform: uppercase; }
 .data-preview .filter-message { margin: 12px 0 6px; color: var(--coral); font-size: 11px; line-height: 1.4; text-transform: none; }

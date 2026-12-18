@@ -1,8 +1,9 @@
 library(tidyverse)
 
 source("util_code/constants.R")
+source("util_code/effort_layout.R")
 
-# command-line args: <catch_csv> <effort_csv> <output_dir> <catch_date_format> <effort_date_format>
+# command-line args: <catch_csv> <effort_csv> <output_dir> <catch_date_format> <effort_date_format> <effort_layout>
 #
 # Catch CSV columns: date, trap type, trap ID, crab size (carapace width,
 # mm). A missing size means the crab was counted but not measured.
@@ -11,6 +12,12 @@ source("util_code/constants.R")
 # or 1/0). Measurement is per trap: every crab in a trap was measured, or
 # none was. Without the column, a trap counts as measured unless any of its
 # crabs is missing a size.
+# effort_layout (see effort_layout.R): "single" (default) if each effort row
+# is one trap-day, with the columns above (soak days 1); "multiple" if each
+# row covers one or more trap-days, with a date set column first (date set,
+# date retrieved, trap type, trap ID, ...). A crab then belongs to the row
+# for its trap whose set-to-retrieved range contains its date, and the trap's
+# soak days are date retrieved - date set.
 # date formats use R's strptime/as.Date tokens (e.g. "%m/%d/%Y", "%Y-%m-%d")
 # falls back to the bundled sample data when run with no args (unchanged
 # standalone behavior)
@@ -20,6 +27,8 @@ effort_path <- if (length(args) >= 2) args[2] else "sample_data/draytonharbor_ef
 output_dir <- if (length(args) >= 3) args[3] else "data/model_data"
 date_format_catch <- if (length(args) >= 4) args[4] else "%m/%d/%Y"
 date_format_effort <- if (length(args) >= 5) args[5] else "%m/%d/%Y"
+effort_layout <- if (length(args) >= 6) args[6] else "single"
+multiple_days <- effort_layout == "multiple"
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 # trap-level data: clear any aggregated-data marker left in this folder by
 # prep_model_data_agg.R, so build_model_inputs.R reads these files
@@ -41,13 +50,31 @@ for(i in 1:(length(b) - 1)){
 # read in sample data
 catch <- read.csv(catch_path)
 effort <- read.csv(effort_path)
+# multiple trap-days per row: the first column is the date set; the rest are
+# as for one trap-day per row
+if (multiple_days) {
+  effort_date_set <- as.Date(effort[[1]], date_format_effort)
+  effort <- effort[, -1, drop = FALSE]
+}
 
 # convert date
 catch$Date <- as.Date(catch$Date, date_format_catch)
 effort$Date <- as.Date(effort$Date, date_format_effort)
 
-# remove rows without date
-effort <- effort[!is.na(effort$Date), ]
+# soak days: 1 per row, or date retrieved - date set
+if (multiple_days) {
+  effort_soak <- soak_days_from_dates(effort_date_set, effort$Date)
+} else {
+  effort_date_set <- effort$Date
+  effort_soak <- rep(1, nrow(effort))
+}
+
+# remove rows without date (or, with multiple trap-days, with an invalid
+# date set)
+keep <- !is.na(effort$Date) & !is.na(effort_soak)
+effort <- effort[keep, ]
+effort_soak <- effort_soak[keep]
+effort_date_set <- effort_date_set[keep]
 catch <- catch[!is.na(catch$Date), ]
 
 # get relevant columns and rename
@@ -65,6 +92,8 @@ effort <- effort[, 1:3]
 colnames(effort) <- c("date", "trap_type", "trap_id")
 # not stated: decided below from whether its crabs have sizes
 effort$measured_stated <- effort_measured
+effort$soak <- effort_soak
+effort$date_set <- effort_date_set
 
 # convert to lower case and remove whitespace, so trap IDs and types match
 # regardless of capitalization or spacing (the app's data checks compare them
@@ -80,6 +109,23 @@ effort <- effort %>%
 # keep only fukui, minnow, shrimp
 catch <- catch[catch$trap_type %in% c("minnow", "fukui", "shrimp"), ]
 effort <- effort[effort$trap_type %in% c("minnow", "fukui", "shrimp"), ]
+
+# multiple trap-days per row: each crab belongs to the row for its trap (ID
+# and type) whose set-to-retrieved range contains its date, and is counted
+# on that row's date retrieved, so the join below (by trap, type and date)
+# finds it. Crabs with no such row aren't joined to any trap, as with one
+# trap-day per row.
+if (multiple_days) {
+  deployment <- match_to_deployment(catch$date, paste(catch$trap_id, catch$trap_type),
+                                    effort$date_set, effort$date,
+                                    paste(effort$trap_id, effort$trap_type))
+  if (any(is.na(deployment))) {
+    message(sum(is.na(deployment)), " crab(s) with no effort row for their ",
+            "trap covering their date were dropped.")
+  }
+  catch <- catch[!is.na(deployment), ]
+  catch$date <- effort$date[deployment[!is.na(deployment)]]
+}
 
 # add Julian day
 effort$julian_day <- as.POSIXlt(effort$date, format = date_format_effort)$yday
@@ -237,10 +283,10 @@ m_index <- make_index("minnow")
 f_index <- make_index("fukui")
 s_index <- make_index("shrimp")
 
+# soak days per trap (1 with one trap-day per effort row); empty slots
+# (no trap) stay 1 and are never used
 soak_days <- matrix(1, nrow = n_pair, ncol = ntrap)
-# if you have real soak days in effort2:
-# soak_days <- matrix(1, n_pair, ntrap)
-# soak_days[cbind(effort2$pair, effort2$trap_j)] <- effort2$soak
+soak_days[cbind(effort2$pair, effort2$trap_j)] <- effort2$soak
 
 # ---- catch: [pair, trap, size] ----
 C <- array(0, dim = c(n_pair, ntrap, nsizes),
